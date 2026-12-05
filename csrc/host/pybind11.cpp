@@ -22,6 +22,7 @@ for the full License text.
 #include "torch_gdn_mega.h"
 #include "torch_gdn_scaled_dot_kkt.h"
 #include "torch_gdn_wy_fast.h"
+#include "torch_histogram.h"
 #include "torch_kda_chunk_h.h"
 #include "torch_kda_chunk_o.h"
 #include "torch_kda_gate_cumsum.h"
@@ -56,6 +57,8 @@ PYBIND11_MODULE(pto_kernels_ops, m) {
       },
       pybind11::arg("device_id") = 0);
   m.def("pto_abs", &pto_isa_ops::run_abs);
+  m.def("pto_histogram", &pto_isa_ops::run_histogram, py::arg("x"),
+        py::arg("bins"), py::arg("range") = py::none());
   m.def("pto_gdn_chunk_h", &pto_isa_ops::run_gdn_chunk_h, py::arg("K"),
         py::arg("W"), py::arg("U"), py::arg("G"),
         py::arg("cu_seqlens") = at::zeros({1}), py::arg("batch_size"),
