@@ -181,6 +181,7 @@ set(PTO_KERNEL_SOURCES
     csrc/kernel/kernel_tri_inv_col_sweep.cpp
     csrc/kernel/kernel_abs.cpp
     csrc/kernel/kernel_histogram.cpp
+    csrc/kernel/kernel_histogram_256_cube.cpp
     csrc/kernel/kernel_gdn_chunk_cumsum.cpp
     csrc/kernel/kernel_csr_gather.cpp
     csrc/kernel/kernel_kda_chunk_h.cpp
