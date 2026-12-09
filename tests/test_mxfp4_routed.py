@@ -1,6 +1,5 @@
 import pytest
 import torch
-import torch_npu  # noqa
 
 from pto_kernels import pto_mxfp4_routed_moe
 
