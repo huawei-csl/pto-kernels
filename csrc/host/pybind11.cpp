@@ -11,6 +11,7 @@ for the full License text.
 
 #include "torch_abs.h"
 #include "torch_batch_matrix_square.h"
+#include "torch_block_quant.h"
 #include "torch_csr_gather.h"
 #include "torch_cube_norm.h"
 #include "torch_cube_reduce.h"
@@ -143,4 +144,16 @@ PYBIND11_MODULE(pto_kernels_ops, m) {
   m.def("pto_kda_kkt", &pto_isa_ops::run_kda_kkt, py::arg("K"), py::arg("G_cs"),
         py::arg("Beta"), py::arg("batch_size"), py::arg("seq_len"),
         py::arg("cu_seqlens") = at::zeros({1}));
+  m.def("pto_macaq_hadamard", &pto_isa_ops::run_macaq_hadamard, py::arg("x"),
+        py::arg("diag") = py::none(), py::arg("block_size") = 32);
+  m.def("_pto_block_gemv", &pto_isa_ops::run_block_gemv, py::arg("a"),
+        py::arg("w"), py::arg("fmt"), py::arg("lut"), py::arg("ksigns"),
+        py::arg("diag") = py::none(), py::arg("hadamard_block") = 0);
+  m.def("_pto_block_gemv_routed", &pto_isa_ops::run_block_gemv_routed,
+        py::arg("a"), py::arg("w"), py::arg("expert_ids"), py::arg("fmt"),
+        py::arg("lut"), py::arg("ksigns"), py::arg("diag") = py::none(),
+        py::arg("hadamard_block") = 0);
+  m.def("_pto_block_dequant", &pto_isa_ops::run_block_dequant, py::arg("w"),
+        py::arg("fmt"), py::arg("lut"), py::arg("ksigns"),
+        py::arg("out_bf16") = false);
 }

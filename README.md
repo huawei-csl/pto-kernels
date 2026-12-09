@@ -124,6 +124,7 @@ y = pto_swiglu(x)  # fused SwiGLU on Ascend NPU
 | GDN (Gated DeltaNet) | `pto_gdn_chunk_cumsum`, `pto_gdn_chunk_h`, `pto_gdn_chunk_o`, `pto_gdn_scaled_dot_kkt`, `pto_gdn_wy_fast` |
 | GDN fused | `pto_gdn_mega` — one launch, two phases: shared Gram/gate preparation and a persistent fused inverse/WY/state/output pipeline. [Benchmarks](docs/gdn_mega/heatmap.md), [accuracy](docs/gdn_mega/error_heatmap.md) |
 | KDA (Kimi Delta Attention) | `pto_kda_chunk_h`, `pto_kda_chunk_o`, `pto_kda_gate_cumsum`, `pto_kda_kkt`, `pto_kda_wy` |
+| Block Quantization / MACaQ (A5) | `pto_macaq_hadamard`, `pto_block_gemv`, `pto_block_gemv_routed`, `pto_block_dequant` (`q8_0`, `iq4_nl`, `q6_K`, `iq3_xxs`, `iq2_xxs`) |
 
 More end-to-end usage patterns live under [`examples/`](examples) (JIT C++ kernels, AI CPU custom ops) and [`tests/`](tests) (correctness against reference/`torch_npu` implementations).
 

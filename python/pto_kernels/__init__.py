@@ -3,3 +3,8 @@
 import torch  # noqa
 
 from .pto_kernels_ops import *  # noqa
+from .block_quant import (  # noqa
+    pto_block_dequant,
+    pto_block_gemv,
+    pto_block_gemv_routed,
+)
