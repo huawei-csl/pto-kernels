@@ -60,8 +60,9 @@ PYBIND11_MODULE(pto_kernels_ops, m) {
   m.def("pto_abs", &pto_isa_ops::run_abs);
   m.def("pto_histogram", &pto_isa_ops::run_histogram, py::arg("x"),
         py::arg("bins"), py::arg("range") = py::none());
-  m.def("pto_histogram_cube", &pto_isa_ops::run_histogram_cube, py::arg("ids"),
-        py::arg("bins") = 256, py::arg("tile") = 128);
+  m.def("pto_histogram_cube", &pto_isa_ops::run_histogram_cube,
+        py::arg("input"), py::arg("bins") = 100, py::arg("range") = py::none(),
+        py::kw_only(), py::arg("tile") = 128);
   m.def("pto_gdn_chunk_h", &pto_isa_ops::run_gdn_chunk_h, py::arg("K"),
         py::arg("W"), py::arg("U"), py::arg("G"),
         py::arg("cu_seqlens") = at::zeros({1}), py::arg("batch_size"),

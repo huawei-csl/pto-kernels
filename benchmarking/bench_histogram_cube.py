@@ -61,22 +61,24 @@ def bench(args):
         f"{'bincount us':>12} {'vs_vec':>8} {'vs_bc':>8} {'cube GB/s':>10}"
     )
 
-    in_dtype = torch.uint8 if args.bins <= 256 else torch.int32
+    in_dtype = torch.float16 if args.bins <= MAX_VEC_BINS else torch.float32
     for numel in args.sizes:
         host_ids = torch.randint(0, args.bins, (numel,), dtype=in_dtype)
         ids_npu = host_ids.to(args.device)
-        x_fp16 = ids_npu.to(torch.float16) if args.bins <= MAX_VEC_BINS else None
+        x_fp16 = ids_npu if args.bins <= MAX_VEC_BINS else None
 
         def cube_hist(ids_npu=ids_npu):
-            return pto_histogram_cube(ids_npu, bins=args.bins, tile=args.tile)
+            return pto_histogram_cube(
+                ids_npu, bins=args.bins, range=(0, args.bins), tile=args.tile
+            )
 
         def bincount(ids_npu=ids_npu):
             return torch.bincount(ids_npu.to(torch.int64), minlength=args.bins)
 
         expected = torch.bincount(host_ids.to(torch.int64), minlength=args.bins).to(
-            torch.int32
+            in_dtype
         )
-        actual_cube = cube_hist().cpu()
+        actual_cube = cube_hist()[0].cpu()
         if not torch.equal(expected, actual_cube):
             raise RuntimeError(
                 f"pto_histogram_cube disagrees with torch.bincount at "
@@ -94,9 +96,7 @@ def bench(args):
         bc_us = do_bench(bincount, **timing)
         if x_fp16 is not None:
             vec_us = do_bench(
-                lambda x_fp16=x_fp16: pto_histogram(
-                    x_fp16, args.bins, (0.0, float(args.bins))
-                ),
+                lambda x_fp16=x_fp16: pto_histogram(x_fp16, args.bins, (0, args.bins)),
                 **timing,
             )
             vs_vec = f"{vec_us / cube_us:>7.2f}x"
