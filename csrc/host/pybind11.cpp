@@ -15,6 +15,7 @@ for the full License text.
 #include "torch_cube_norm.h"
 #include "torch_cube_reduce.h"
 #include "torch_cube_reduce_dim.h"
+#include "torch_engram_dequant.h"
 #include "torch_flash_attention.h"
 #include "torch_gdn_chunk_cumsum.h"
 #include "torch_gdn_chunk_h.h"
@@ -143,4 +144,6 @@ PYBIND11_MODULE(pto_kernels_ops, m) {
   m.def("pto_kda_kkt", &pto_isa_ops::run_kda_kkt, py::arg("K"), py::arg("G_cs"),
         py::arg("Beta"), py::arg("batch_size"), py::arg("seq_len"),
         py::arg("cu_seqlens") = at::zeros({1}));
+  m.def("pto_engram_dequant", &pto_isa_ops::run_engram_dequant, py::arg("rows"),
+        py::arg("scales"));
 }
