@@ -22,56 +22,23 @@ constexpr uint32_t kReduceChunk = 4096;
 // every integer bin count stays exact even for inputs up to INT32_MAX.
 constexpr uint32_t kFlushChunks = 8192;
 
-// Cross-core / intra-block sync flag IDs (kept in 0..7 so flag + 16 never
-// collides on A5).
-constexpr uint16_t kFlagSlotReady0 = 0;
-constexpr uint16_t kFlagSlotReady1 = 1;
-constexpr uint16_t kFlagSlotDone0 = 2;
-constexpr uint16_t kFlagSlotDone1 = 3;
-constexpr uint16_t kFlagFlushReady = 4;
-constexpr uint16_t kFlagFlushDone = 5;
+// Cross-core / intra-block TPipe flag IDs (each TPipe uses FlagID and
+// FlagID + 1; kept in 0..3 so flag + 16 never collides on A5).
+constexpr uint8_t kFlagV2C = 0;
+constexpr uint8_t kFlagC2V = 2;
+
+#if defined(__DAV_CUBE__) || defined(__DAV_VEC__)
+#ifdef PTO_NPU_ARCH_A5
+constexpr uint8_t kV2CDir = Direction::DIR_V2C_GM;
+constexpr uint8_t kC2VDir = Direction::DIR_C2V_GM;
+#else
+constexpr uint8_t kV2CDir = Direction::DIR_V2C;
+constexpr uint8_t kC2VDir = Direction::DIR_C2V;
+#endif
+#endif
 
 AICORE inline float ToFloat(uint32_t value) {
   return static_cast<float>(static_cast<int32_t>(value));
-}
-
-template <pipe_t Pipe>
-AICORE inline void SignalVecToCube(uint16_t flag) {
-#if __CCE_AICORE__ == 220
-  kernel_utils::SetCrossFlag<Pipe>(flag);
-#else
-  pipe_barrier(PIPE_ALL);
-  set_intra_block(Pipe, flag);
-#endif
-}
-
-AICORE inline void WaitVecAtCube(uint16_t flag) {
-#if __CCE_AICORE__ == 220
-  wait_flag_dev(flag);
-#else
-  kernel_utils::WaitBothVecOnA5<PIPE_MTE2>(flag);
-  pipe_barrier(PIPE_ALL);
-#endif
-}
-
-template <pipe_t Pipe>
-AICORE inline void SignalCubeToVec(uint16_t flag) {
-#if __CCE_AICORE__ == 220
-  kernel_utils::SetCrossFlag<Pipe>(flag);
-#else
-  pipe_barrier(PIPE_ALL);
-  kernel_utils::SignalBothVecOnA5<Pipe>(flag);
-#endif
-}
-
-template <pipe_t Pipe>
-AICORE inline void WaitCubeAtVec(uint16_t flag) {
-#if __CCE_AICORE__ == 220
-  wait_flag_dev(flag);
-#else
-  wait_intra_block(Pipe, flag);
-  pipe_barrier(PIPE_ALL);
-#endif
 }
 
 #if defined(__DAV_VEC__)
@@ -202,138 +169,150 @@ AICORE inline void RunVecStage(__gm__ InputT* ids, __gm__ half* ws_base,
   constexpr uint32_t kSlotElems = (kRows + kCols) * TileLen;
   __gm__ half* block_ws =
       ws_base + static_cast<uint64_t>(block_idx) * 2 * kSlotElems;
+  __gm__ float* block_partials_f32 =
+      partials_f32 + static_cast<uint64_t>(block_idx) * kTotalBins;
   constexpr float kInvC =
       1.0f / static_cast<float>(static_cast<int32_t>(kCols));
   const float fbins = ToFloat(bins);
   bool has_flushed = false;
 
-  for (uint32_t iter = 0; iter < count; ++iter) {
-    const uint32_t chunk_idx = begin + iter;
-    const uint64_t elem_offset = static_cast<uint64_t>(chunk_idx) * TileLen;
-    const uint64_t rem = total_len - elem_offset;
-    const uint32_t valid_len =
-        rem < TileLen ? static_cast<uint32_t>(rem) : TileLen;
+  using V2CPipe = TPipe<kFlagV2C, kV2CDir, kSlotElems * sizeof(half), 2>;
+  using C2VPipe = TPipe<kFlagC2V, kC2VDir, kTotalBins * sizeof(float), 1>;
+  using V2CSlotGlobal = GlobalTensor<half, pto::Shape<1, 1, 1, kRows, TileLen>,
+                                     pto::Stride<1, 1, 1, TileLen, 1>>;
+  using C2VSlotGlobal = GlobalTensor<float, pto::Shape<1, 1, 1, kRows, kCols>,
+                                     pto::Stride<1, 1, 1, kCols, 1>>;
 
-    InTile in_tile(valid_len);
-    TASSIGN(in_tile, kUbIn);
-    GlobalIn ids_global(ids + elem_offset, {static_cast<int32_t>(valid_len)});
-    TLOAD(in_tile, ids_global);
-    kernel_utils::SetWaitFlag<PIPE_MTE2, PIPE_V>(0);
+  {
+    V2CPipe v2c_pipe(block_ws, 0x0, 0x0);
+    C2VPipe c2v_pipe(block_partials_f32, 0x0, 0x0);
+    V2CSlotGlobal v2c_slot_gm;
+    C2VSlotGlobal c2v_slot_gm;
 
-    if constexpr (std::is_same_v<InputT, uint8_t>) {
-      TCVT(val_f16, full_in, RoundMode::CAST_NONE);
-      kernel_utils::PipeBarrierVec();
-      TCVT(val_f32, val_f16, RoundMode::CAST_NONE);
-    } else if constexpr (std::is_same_v<InputT, int16_t>) {
-      TCVT(val_f32, full_in, RoundMode::CAST_NONE);
-    } else {
-      TCVT(val_f32, full_in, RoundMode::CAST_RINT);
-    }
-    kernel_utils::PipeBarrierVec();
+    for (uint32_t iter = 0; iter < count; ++iter) {
+      const uint32_t chunk_idx = begin + iter;
+      const uint64_t elem_offset = static_cast<uint64_t>(chunk_idx) * TileLen;
+      const uint64_t rem = total_len - elem_offset;
+      const uint32_t valid_len =
+          rem < TileLen ? static_cast<uint32_t>(rem) : TileLen;
 
-    if (valid_len < TileLen) {
-      TCMPS(mask, iota_f32, ToFloat(valid_len), CmpMode::LT);
-      kernel_utils::PipeBarrierVec();
-      TSELS(val_f32, mask, val_f32, sel_scratch_f32, -1.0f);
-      kernel_utils::PipeBarrierVec();
-    }
-    if constexpr (!std::is_same_v<InputT, uint8_t>) {
-      TCMPS(mask, val_f32, 0.0f, CmpMode::GE);
-      kernel_utils::PipeBarrierVec();
-      TSELS(val_f32, mask, val_f32, sel_scratch_f32, -1.0f);
-      kernel_utils::PipeBarrierVec();
-    }
-    if (bins < kTotalBins || !std::is_same_v<InputT, uint8_t>) {
-      TCMPS(mask, val_f32, fbins, CmpMode::LT);
-      kernel_utils::PipeBarrierVec();
-      TSELS(val_f32, mask, val_f32, sel_scratch_f32, -1.0f);
-      kernel_utils::PipeBarrierVec();
-    }
+      InTile in_tile(valid_len);
+      TASSIGN(in_tile, kUbIn);
+      GlobalIn ids_global(ids + elem_offset, {static_cast<int32_t>(valid_len)});
+      TLOAD(in_tile, ids_global);
+      kernel_utils::SetWaitFlag<PIPE_MTE2, PIPE_V>(0);
 
-    TMULS(scaled_f32, val_f32, kInvC);
-    kernel_utils::PipeBarrierVec();
-    TCVT(high_i32, scaled_f32, RoundMode::CAST_FLOOR);
-    kernel_utils::PipeBarrierVec();
-    TCVT(high_f32, high_i32, RoundMode::CAST_RINT);
-    kernel_utils::PipeBarrierVec();
-
-    FullF32Tile& target_f32 = (sub_id == 0) ? high_f32 : low_f32;
-    uint32_t target_rows = (sub_id == 0) ? kRows : kCols;
-    if (sub_id == 1) {
-      TMULS(scaled_f32, high_f32, ToFloat(kCols));
-      kernel_utils::PipeBarrierVec();
-      TSUB(low_f32, val_f32, scaled_f32);
-      kernel_utils::PipeBarrierVec();
-      TCMPS(mask, val_f32, 0.0f, CmpMode::GE);
-      kernel_utils::PipeBarrierVec();
-      TSELS(low_f32, mask, low_f32, sel_scratch_f32, -1.0f);
-      kernel_utils::PipeBarrierVec();
-    }
-
-    for (uint32_t r = 0; r < target_rows; ++r) {
-      FullF16Tile row_f16;
-      TASSIGN(row_f16, kUbMatSrc + r * TileLen * sizeof(half));
-      TCMPS(mask, target_f32, ToFloat(r), CmpMode::EQ);
-      kernel_utils::PipeBarrierVec();
-      TSELS(row_f16, mask, ones_f16, sel_scratch_f16, static_cast<half>(0.0f));
-      kernel_utils::PipeBarrierVec();
-    }
-
-    if (sub_id == 1) {
-      TTRANS(mat_b, mat_bt, trans_tmp);
-      kernel_utils::PipeBarrierVec();
-    }
-
-    const uint32_t slot = iter & 1u;
-    if (iter >= 2) {
-      WaitCubeAtVec<PIPE_MTE3>(slot == 0 ? kFlagSlotDone0 : kFlagSlotDone1);
-    }
-
-    __gm__ half* slot_ptr = block_ws + slot * kSlotElems;
-    kernel_utils::SetWaitFlag<PIPE_V, PIPE_MTE3>(0);
-    if (sub_id == 0) {
-      GlobalA a_gm(slot_ptr);
-      TSTORE(a_gm, mat_a);
-    } else {
-      GlobalB b_gm(slot_ptr + kRows * TileLen);
-      TSTORE(b_gm, mat_b);
-    }
-    kernel_utils::SetWaitFlag<PIPE_MTE3, PIPE_V>(0);
-    SignalVecToCube<PIPE_MTE3>(slot == 0 ? kFlagSlotReady0 : kFlagSlotReady1);
-
-    const bool is_flush =
-        (((iter + 1) % kFlushChunks) == 0) || ((iter + 1) == count);
-    if (is_flush) {
-      WaitCubeAtVec<PIPE_MTE2>(kFlagFlushReady);
-      if (sub_id == 0) {
-        for (uint32_t off = 0; off < kTotalBins; off += kChunkLen) {
-          ChunkF32Global pf_gm(partials_f32 +
-                               static_cast<uint64_t>(block_idx) * kTotalBins +
-                               off);
-          ChunkI32Global pi_gm(partials_i32 +
-                               static_cast<uint64_t>(block_idx) * kTotalBins +
-                               off);
-          TLOAD(partial_f32_ub, pf_gm);
-          kernel_utils::SetWaitFlag<PIPE_MTE2, PIPE_V>(0);
-          TCVT(partial_i32_ub, partial_f32_ub, RoundMode::CAST_RINT);
-          kernel_utils::PipeBarrierVec();
-          if (has_flushed) {
-            TLOAD(acc_i32_ub, pi_gm);
-            kernel_utils::SetWaitFlag<PIPE_MTE2, PIPE_V>(0);
-            TADD(acc_i32_ub, acc_i32_ub, partial_i32_ub);
-            kernel_utils::PipeBarrierVec();
-            kernel_utils::SetWaitFlag<PIPE_V, PIPE_MTE3>(0);
-            TSTORE(pi_gm, acc_i32_ub);
-          } else {
-            kernel_utils::SetWaitFlag<PIPE_V, PIPE_MTE3>(0);
-            TSTORE(pi_gm, partial_i32_ub);
-          }
-          kernel_utils::SetWaitFlag<PIPE_MTE3, PIPE_MTE2>(0);
-        }
-        has_flushed = true;
+      if constexpr (std::is_same_v<InputT, uint8_t>) {
+        TCVT(val_f16, full_in, RoundMode::CAST_NONE);
+        kernel_utils::PipeBarrierVec();
+        TCVT(val_f32, val_f16, RoundMode::CAST_NONE);
+      } else if constexpr (std::is_same_v<InputT, int16_t>) {
+        TCVT(val_f32, full_in, RoundMode::CAST_NONE);
+      } else {
+        TCVT(val_f32, full_in, RoundMode::CAST_RINT);
       }
-      if ((iter + 1) < count) {
-        SignalVecToCube<PIPE_MTE2>(kFlagFlushDone);
+      kernel_utils::PipeBarrierVec();
+
+      if (valid_len < TileLen) {
+        TCMPS(mask, iota_f32, ToFloat(valid_len), CmpMode::LT);
+        kernel_utils::PipeBarrierVec();
+        TSELS(val_f32, mask, val_f32, sel_scratch_f32, -1.0f);
+        kernel_utils::PipeBarrierVec();
+      }
+      if constexpr (!std::is_same_v<InputT, uint8_t>) {
+        TCMPS(mask, val_f32, 0.0f, CmpMode::GE);
+        kernel_utils::PipeBarrierVec();
+        TSELS(val_f32, mask, val_f32, sel_scratch_f32, -1.0f);
+        kernel_utils::PipeBarrierVec();
+      }
+      if (bins < kTotalBins || !std::is_same_v<InputT, uint8_t>) {
+        TCMPS(mask, val_f32, fbins, CmpMode::LT);
+        kernel_utils::PipeBarrierVec();
+        TSELS(val_f32, mask, val_f32, sel_scratch_f32, -1.0f);
+        kernel_utils::PipeBarrierVec();
+      }
+
+      TMULS(scaled_f32, val_f32, kInvC);
+      kernel_utils::PipeBarrierVec();
+      TCVT(high_i32, scaled_f32, RoundMode::CAST_FLOOR);
+      kernel_utils::PipeBarrierVec();
+      TCVT(high_f32, high_i32, RoundMode::CAST_RINT);
+      kernel_utils::PipeBarrierVec();
+
+      FullF32Tile& target_f32 = (sub_id == 0) ? high_f32 : low_f32;
+      uint32_t target_rows = (sub_id == 0) ? kRows : kCols;
+      if (sub_id == 1) {
+        TMULS(scaled_f32, high_f32, ToFloat(kCols));
+        kernel_utils::PipeBarrierVec();
+        TSUB(low_f32, val_f32, scaled_f32);
+        kernel_utils::PipeBarrierVec();
+        TCMPS(mask, val_f32, 0.0f, CmpMode::GE);
+        kernel_utils::PipeBarrierVec();
+        TSELS(low_f32, mask, low_f32, sel_scratch_f32, -1.0f);
+        kernel_utils::PipeBarrierVec();
+      }
+
+      for (uint32_t r = 0; r < target_rows; ++r) {
+        FullF16Tile row_f16;
+        TASSIGN(row_f16, kUbMatSrc + r * TileLen * sizeof(half));
+        TCMPS(mask, target_f32, ToFloat(r), CmpMode::EQ);
+        kernel_utils::PipeBarrierVec();
+        TSELS(row_f16, mask, ones_f16, sel_scratch_f16,
+              static_cast<half>(0.0f));
+        kernel_utils::PipeBarrierVec();
+      }
+
+      if (sub_id == 1) {
+        TTRANS(mat_b, mat_bt, trans_tmp);
+        kernel_utils::PipeBarrierVec();
+      }
+
+      TALLOC<V2CPipe, V2CSlotGlobal, TileSplitAxis::TILE_UP_DOWN>(v2c_pipe,
+                                                                  v2c_slot_gm);
+      kernel_utils::SetWaitFlag<PIPE_V, PIPE_MTE3>(0);
+      if (sub_id == 0) {
+        GlobalA a_gm(v2c_slot_gm.data());
+        TSTORE(a_gm, mat_a);
+      } else {
+        GlobalB b_gm(v2c_slot_gm.data());
+        TSTORE(b_gm, mat_b);
+      }
+      kernel_utils::SetWaitFlag<PIPE_MTE3, PIPE_V>(0);
+      TPUSH<V2CPipe, V2CSlotGlobal, TileSplitAxis::TILE_UP_DOWN>(v2c_pipe,
+                                                                 v2c_slot_gm);
+
+      const bool is_flush =
+          (((iter + 1) % kFlushChunks) == 0) || ((iter + 1) == count);
+      if (is_flush) {
+        TPOP<C2VPipe, C2VSlotGlobal, TileSplitAxis::TILE_UP_DOWN>(c2v_pipe,
+                                                                  c2v_slot_gm);
+        if (sub_id == 0) {
+          for (uint32_t off = 0; off < kTotalBins; off += kChunkLen) {
+            ChunkF32Global pf_gm(block_partials_f32 + off);
+            ChunkI32Global pi_gm(partials_i32 +
+                                 static_cast<uint64_t>(block_idx) * kTotalBins +
+                                 off);
+            TLOAD(partial_f32_ub, pf_gm);
+            kernel_utils::SetWaitFlag<PIPE_MTE2, PIPE_V>(0);
+            TCVT(partial_i32_ub, partial_f32_ub, RoundMode::CAST_RINT);
+            kernel_utils::PipeBarrierVec();
+            if (has_flushed) {
+              TLOAD(acc_i32_ub, pi_gm);
+              kernel_utils::SetWaitFlag<PIPE_MTE2, PIPE_V>(0);
+              TADD(acc_i32_ub, acc_i32_ub, partial_i32_ub);
+              kernel_utils::PipeBarrierVec();
+              kernel_utils::SetWaitFlag<PIPE_V, PIPE_MTE3>(0);
+              TSTORE(pi_gm, acc_i32_ub);
+            } else {
+              kernel_utils::SetWaitFlag<PIPE_V, PIPE_MTE3>(0);
+              TSTORE(pi_gm, partial_i32_ub);
+            }
+            kernel_utils::SetWaitFlag<PIPE_MTE3, PIPE_MTE2>(0);
+          }
+          has_flushed = true;
+        }
+        TFREE<C2VPipe, C2VSlotGlobal, TileSplitAxis::TILE_UP_DOWN>(c2v_pipe,
+                                                                   c2v_slot_gm);
       }
     }
   }
@@ -403,22 +382,33 @@ AICORE inline void RunCubeStage(__gm__ half* ws_base,
   constexpr uint32_t kSlotElems = (R + C) * TileLen;
   __gm__ half* block_ws =
       ws_base + static_cast<uint64_t>(block_idx) * 2 * kSlotElems;
-  GlobalC c_gm(partials_f32 + static_cast<uint64_t>(block_idx) * kTotalBins);
+  __gm__ float* block_partials_f32 =
+      partials_f32 + static_cast<uint64_t>(block_idx) * kTotalBins;
+
+  using V2CPipe = TPipe<kFlagV2C, kV2CDir, kSlotElems * sizeof(half), 2>;
+  using C2VPipe = TPipe<kFlagC2V, kC2VDir, kTotalBins * sizeof(float), 1>;
+  using V2CSlotGlobal = GlobalTensor<half, pto::Shape<1, 1, 1, R, TileLen>,
+                                     pto::Stride<1, 1, 1, TileLen, 1>>;
+  using C2VSlotGlobal = GlobalTensor<float, pto::Shape<1, 1, 1, R, C>,
+                                     pto::Stride<1, 1, 1, C, 1>>;
+
+  V2CPipe v2c_pipe(block_ws, 0x0, 0x0);
+  C2VPipe c2v_pipe(block_partials_f32, 0x0, 0x0);
+  V2CSlotGlobal v2c_slot_gm;
+  C2VSlotGlobal c2v_slot_gm;
 
   for (uint32_t iter = 0; iter < count; ++iter) {
-    const uint32_t slot = iter & 1u;
-    WaitVecAtCube(slot == 0 ? kFlagSlotReady0 : kFlagSlotReady1);
+    TPOP<V2CPipe, V2CSlotGlobal, TileSplitAxis::TILE_UP_DOWN>(v2c_pipe,
+                                                              v2c_slot_gm);
 
-    __gm__ half* slot_ptr = block_ws + slot * kSlotElems;
-    GlobalA a_gm(slot_ptr);
-    GlobalB b_gm(slot_ptr + R * TileLen);
+    GlobalA a_gm(v2c_slot_gm.data());
+    GlobalB b_gm(v2c_slot_gm.data() + R * TileLen);
 
     TLOAD(a_l1, a_gm);
     TLOAD(b_l1, b_gm);
     kernel_utils::SetWaitFlag<PIPE_MTE2, PIPE_MTE1>(0);
-    if (iter + 2 < count) {
-      SignalCubeToVec<PIPE_MTE2>(slot == 0 ? kFlagSlotDone0 : kFlagSlotDone1);
-    }
+    TFREE<V2CPipe, V2CSlotGlobal, TileSplitAxis::TILE_UP_DOWN>(v2c_pipe,
+                                                               v2c_slot_gm);
 
     TMOV(a_l0, a_l1);
     TMOV(b_l0, b_l1);
@@ -434,12 +424,13 @@ AICORE inline void RunCubeStage(__gm__ half* ws_base,
     const bool is_flush =
         (((iter + 1) % kFlushChunks) == 0) || ((iter + 1) == count);
     if (is_flush) {
+      TALLOC<C2VPipe, C2VSlotGlobal, TileSplitAxis::TILE_UP_DOWN>(c2v_pipe,
+                                                                  c2v_slot_gm);
       kernel_utils::SetWaitFlag<PIPE_M, PIPE_FIX>(0);
+      GlobalC c_gm(c2v_slot_gm.data());
       TSTORE(c_gm, c_l0);
-      SignalCubeToVec<PIPE_FIX>(kFlagFlushReady);
-      if ((iter + 1) < count) {
-        WaitVecAtCube(kFlagFlushDone);
-      }
+      TPUSH<C2VPipe, C2VSlotGlobal, TileSplitAxis::TILE_UP_DOWN>(c2v_pipe,
+                                                                 c2v_slot_gm);
     }
   }
 }
