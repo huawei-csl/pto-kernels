@@ -452,8 +452,7 @@ AICORE inline void RunHistogramCube(__gm__ InputT* ids, __gm__ half* ws_base,
                                     __gm__ int32_t* partials_i32,
                                     __gm__ int32_t* hist_out,
                                     uint64_t total_len, uint32_t num_chunks,
-                                    uint32_t bins, uint64_t ffts_addr) {
-  set_ffts_base_addr(ffts_addr);
+                                    uint32_t bins) {
   const uint32_t block_idx = get_block_idx();
   const uint32_t block_num = get_block_num();
 
@@ -478,27 +477,27 @@ AICORE inline void DispatchTile(__gm__ InputT* ids, __gm__ half* ws_base,
                                 __gm__ int32_t* partials_i32,
                                 __gm__ int32_t* hist_out, uint64_t total_len,
                                 uint32_t num_chunks, uint32_t bins,
-                                uint32_t tile, uint64_t ffts) {
+                                uint32_t tile) {
   switch (tile) {
     case 16:
       RunHistogramCube<InputT, R, C, 16>(ids, ws_base, partials_f32,
                                          partials_i32, hist_out, total_len,
-                                         num_chunks, bins, ffts);
+                                         num_chunks, bins);
       break;
     case 32:
       RunHistogramCube<InputT, R, C, 32>(ids, ws_base, partials_f32,
                                          partials_i32, hist_out, total_len,
-                                         num_chunks, bins, ffts);
+                                         num_chunks, bins);
       break;
     case 64:
       RunHistogramCube<InputT, R, C, 64>(ids, ws_base, partials_f32,
                                          partials_i32, hist_out, total_len,
-                                         num_chunks, bins, ffts);
+                                         num_chunks, bins);
       break;
     case 128:
       RunHistogramCube<InputT, R, C, 128>(ids, ws_base, partials_f32,
                                           partials_i32, hist_out, total_len,
-                                          num_chunks, bins, ffts);
+                                          num_chunks, bins);
       break;
   }
 }
@@ -509,109 +508,99 @@ AICORE inline void DispatchFractal(__gm__ InputT* ids, __gm__ half* ws_base,
                                    __gm__ int32_t* partials_i32,
                                    __gm__ int32_t* hist_out, uint64_t total_len,
                                    uint32_t num_chunks, uint32_t bins,
-                                   uint32_t rows, uint32_t cols, uint32_t tile,
-                                   uint64_t ffts) {
+                                   uint32_t rows, uint32_t cols,
+                                   uint32_t tile) {
   if (rows == 16 && cols == 16) {
     DispatchTile<InputT, 16, 16>(ids, ws_base, partials_f32, partials_i32,
-                                 hist_out, total_len, num_chunks, bins, tile,
-                                 ffts);
+                                 hist_out, total_len, num_chunks, bins, tile);
   } else if (rows == 16 && cols == 32) {
     DispatchTile<InputT, 16, 32>(ids, ws_base, partials_f32, partials_i32,
-                                 hist_out, total_len, num_chunks, bins, tile,
-                                 ffts);
+                                 hist_out, total_len, num_chunks, bins, tile);
   } else if (rows == 32 && cols == 32) {
     DispatchTile<InputT, 32, 32>(ids, ws_base, partials_f32, partials_i32,
-                                 hist_out, total_len, num_chunks, bins, tile,
-                                 ffts);
+                                 hist_out, total_len, num_chunks, bins, tile);
   } else if (rows == 32 && cols == 64) {
     DispatchTile<InputT, 32, 64>(ids, ws_base, partials_f32, partials_i32,
-                                 hist_out, total_len, num_chunks, bins, tile,
-                                 ffts);
+                                 hist_out, total_len, num_chunks, bins, tile);
   } else if (rows == 64 && cols == 64) {
     DispatchTile<InputT, 64, 64>(ids, ws_base, partials_f32, partials_i32,
-                                 hist_out, total_len, num_chunks, bins, tile,
-                                 ffts);
+                                 hist_out, total_len, num_chunks, bins, tile);
   } else if (rows == 64 && cols == 128) {
     DispatchTile<InputT, 64, 128>(ids, ws_base, partials_f32, partials_i32,
-                                  hist_out, total_len, num_chunks, bins, tile,
-                                  ffts);
+                                  hist_out, total_len, num_chunks, bins, tile);
   } else if (rows == 128 && cols == 128) {
     DispatchTile<InputT, 128, 128>(ids, ws_base, partials_f32, partials_i32,
-                                   hist_out, total_len, num_chunks, bins, tile,
-                                   ffts);
+                                   hist_out, total_len, num_chunks, bins, tile);
   }
 }
 
 }  // namespace
 
 extern "C" __global__ AICORE void histogram_cube_u8(
-    __gm__ void* ffts_addr, __gm__ void* ids, __gm__ void* ws_base,
-    __gm__ void* partials_f32, __gm__ void* partials_i32, __gm__ void* hist_out,
-    uint64_t total_len, uint32_t num_chunks, uint32_t bins, uint32_t rows,
-    uint32_t cols, uint32_t tile) {
+    __gm__ void* ids, __gm__ void* ws_base, __gm__ void* partials_f32,
+    __gm__ void* partials_i32, __gm__ void* hist_out, uint64_t total_len,
+    uint32_t num_chunks, uint32_t bins, uint32_t rows, uint32_t cols,
+    uint32_t tile) {
   KERNEL_TASK_TYPE_DEFAULT(KERNEL_TYPE_MIX_AIC_1_2);
   DispatchFractal<uint8_t>(
       (__gm__ uint8_t*)ids, (__gm__ half*)ws_base, (__gm__ float*)partials_f32,
       (__gm__ int32_t*)partials_i32, (__gm__ int32_t*)hist_out, total_len,
-      num_chunks, bins, rows, cols, tile,
-      reinterpret_cast<uint64_t>(ffts_addr));
+      num_chunks, bins, rows, cols, tile);
 }
 
 extern "C" __global__ AICORE void histogram_cube_i16(
-    __gm__ void* ffts_addr, __gm__ void* ids, __gm__ void* ws_base,
-    __gm__ void* partials_f32, __gm__ void* partials_i32, __gm__ void* hist_out,
-    uint64_t total_len, uint32_t num_chunks, uint32_t bins, uint32_t rows,
-    uint32_t cols, uint32_t tile) {
+    __gm__ void* ids, __gm__ void* ws_base, __gm__ void* partials_f32,
+    __gm__ void* partials_i32, __gm__ void* hist_out, uint64_t total_len,
+    uint32_t num_chunks, uint32_t bins, uint32_t rows, uint32_t cols,
+    uint32_t tile) {
   KERNEL_TASK_TYPE_DEFAULT(KERNEL_TYPE_MIX_AIC_1_2);
   DispatchFractal<int16_t>(
       (__gm__ int16_t*)ids, (__gm__ half*)ws_base, (__gm__ float*)partials_f32,
       (__gm__ int32_t*)partials_i32, (__gm__ int32_t*)hist_out, total_len,
-      num_chunks, bins, rows, cols, tile,
-      reinterpret_cast<uint64_t>(ffts_addr));
+      num_chunks, bins, rows, cols, tile);
 }
 
 extern "C" __global__ AICORE void histogram_cube_i32(
-    __gm__ void* ffts_addr, __gm__ void* ids, __gm__ void* ws_base,
-    __gm__ void* partials_f32, __gm__ void* partials_i32, __gm__ void* hist_out,
-    uint64_t total_len, uint32_t num_chunks, uint32_t bins, uint32_t rows,
-    uint32_t cols, uint32_t tile) {
+    __gm__ void* ids, __gm__ void* ws_base, __gm__ void* partials_f32,
+    __gm__ void* partials_i32, __gm__ void* hist_out, uint64_t total_len,
+    uint32_t num_chunks, uint32_t bins, uint32_t rows, uint32_t cols,
+    uint32_t tile) {
   KERNEL_TASK_TYPE_DEFAULT(KERNEL_TYPE_MIX_AIC_1_2);
   DispatchFractal<int32_t>(
       (__gm__ int32_t*)ids, (__gm__ half*)ws_base, (__gm__ float*)partials_f32,
       (__gm__ int32_t*)partials_i32, (__gm__ int32_t*)hist_out, total_len,
-      num_chunks, bins, rows, cols, tile,
-      reinterpret_cast<uint64_t>(ffts_addr));
+      num_chunks, bins, rows, cols, tile);
 }
 
 extern "C" void pto_launch_histogram_cube_u8(
-    uint32_t blockDim, void* stream, void* ffts_addr, void* ids, void* ws_base,
+    uint32_t blockDim, void* stream, void* ids, void* ws_base,
     void* partials_f32, void* partials_i32, void* hist_out, uint64_t total_len,
     uint32_t num_chunks, uint32_t bins, uint32_t rows, uint32_t cols,
     uint32_t tile) {
   histogram_cube_u8<<<blockDim, nullptr, stream>>>(
-      (__gm__ void*)ffts_addr, (__gm__ void*)ids, (__gm__ void*)ws_base,
-      (__gm__ void*)partials_f32, (__gm__ void*)partials_i32,
-      (__gm__ void*)hist_out, total_len, num_chunks, bins, rows, cols, tile);
+      (__gm__ void*)ids, (__gm__ void*)ws_base, (__gm__ void*)partials_f32,
+      (__gm__ void*)partials_i32, (__gm__ void*)hist_out, total_len, num_chunks,
+      bins, rows, cols, tile);
 }
 
 extern "C" void pto_launch_histogram_cube_i16(
-    uint32_t blockDim, void* stream, void* ffts_addr, void* ids, void* ws_base,
+    uint32_t blockDim, void* stream, void* ids, void* ws_base,
     void* partials_f32, void* partials_i32, void* hist_out, uint64_t total_len,
     uint32_t num_chunks, uint32_t bins, uint32_t rows, uint32_t cols,
     uint32_t tile) {
   histogram_cube_i16<<<blockDim, nullptr, stream>>>(
-      (__gm__ void*)ffts_addr, (__gm__ void*)ids, (__gm__ void*)ws_base,
-      (__gm__ void*)partials_f32, (__gm__ void*)partials_i32,
-      (__gm__ void*)hist_out, total_len, num_chunks, bins, rows, cols, tile);
+      (__gm__ void*)ids, (__gm__ void*)ws_base, (__gm__ void*)partials_f32,
+      (__gm__ void*)partials_i32, (__gm__ void*)hist_out, total_len, num_chunks,
+      bins, rows, cols, tile);
 }
 
 extern "C" void pto_launch_histogram_cube_i32(
-    uint32_t blockDim, void* stream, void* ffts_addr, void* ids, void* ws_base,
+    uint32_t blockDim, void* stream, void* ids, void* ws_base,
     void* partials_f32, void* partials_i32, void* hist_out, uint64_t total_len,
     uint32_t num_chunks, uint32_t bins, uint32_t rows, uint32_t cols,
     uint32_t tile) {
   histogram_cube_i32<<<blockDim, nullptr, stream>>>(
-      (__gm__ void*)ffts_addr, (__gm__ void*)ids, (__gm__ void*)ws_base,
-      (__gm__ void*)partials_f32, (__gm__ void*)partials_i32,
-      (__gm__ void*)hist_out, total_len, num_chunks, bins, rows, cols, tile);
+      (__gm__ void*)ids, (__gm__ void*)ws_base, (__gm__ void*)partials_f32,
+      (__gm__ void*)partials_i32, (__gm__ void*)hist_out, total_len, num_chunks,
+      bins, rows, cols, tile);
 }

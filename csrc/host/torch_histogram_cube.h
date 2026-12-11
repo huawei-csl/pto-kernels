@@ -21,16 +21,14 @@ for the full License text.
 
 #include "utils.h"
 
-extern "C" int32_t rtGetC2cCtrlAddr(uint64_t* addr, uint32_t* len);
-
 extern "C" {
 
-void pto_launch_histogram_cube_i32(uint32_t blockDim, void* stream,
-                                   void* ffts_addr, void* ids, void* ws_base,
-                                   void* partials_f32, void* partials_i32,
-                                   void* hist_out, uint64_t total_len,
-                                   uint32_t num_chunks, uint32_t bins,
-                                   uint32_t rows, uint32_t cols, uint32_t tile);
+void pto_launch_histogram_cube_i32(uint32_t blockDim, void* stream, void* ids,
+                                   void* ws_base, void* partials_f32,
+                                   void* partials_i32, void* hist_out,
+                                   uint64_t total_len, uint32_t num_chunks,
+                                   uint32_t bins, uint32_t rows, uint32_t cols,
+                                   uint32_t tile);
 
 }  // extern "C"
 
@@ -78,15 +76,7 @@ at::Tensor CountHistogramCubeIds(const at::Tensor& ids, int64_t bins,
       at::empty({static_cast<int64_t>(block_dim) * total_bins}, int_options);
   const at::Tensor hist_padded = at::empty({total_bins}, int_options);
 
-  uint64_t ffts = 0;
-  uint32_t ffts_len = 0;
-  const auto rt_status = rtGetC2cCtrlAddr(&ffts, &ffts_len);
-  TORCH_CHECK(rt_status == 0 && ffts != 0,
-              "pto_histogram_cube: failed to get FFTS control address, error ",
-              rt_status);
-  void* ffts_addr = reinterpret_cast<void*>(ffts);
-
-  EXEC_KERNEL_CMD(histogram_cube_i32, block_dim, ffts_addr, ids_contig, ws_base,
+  EXEC_KERNEL_CMD(histogram_cube_i32, block_dim, ids_contig, ws_base,
                   partials_f32, partials_i32, hist_padded, total_len,
                   num_chunks, bins_u32, rows, cols, tile_u32);
 
