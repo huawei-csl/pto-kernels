@@ -242,6 +242,11 @@ AICORE void cumsum_kernel_varlen(__gm__ float* g_ptr, __gm__ float* g_sum_ptr,
           PipeBarrierVec();
         }
 
+        // V → MTE2: prevent next iteration's TLOAD from clobbering GUbAddr
+        // before Vec has finished reading the current chunk's input.
+        set_flag(PIPE_V, PIPE_MTE2, EVENT_ID0);
+        wait_flag(PIPE_V, PIPE_MTE2, EVENT_ID0);
+
         // Store g_sum to GM
         set_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
         wait_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
@@ -446,6 +451,11 @@ AICORE void cumsum_kernel_static(__gm__ float* g_ptr, __gm__ float* g_sum_ptr,
       TMOV(s_row_i, acc_ub);
       PipeBarrierVec();
     }
+
+    // V → MTE2: prevent next iteration's TLOAD from clobbering GUbAddr
+    // before Vec has finished reading the current chunk's input.
+    set_flag(PIPE_V, PIPE_MTE2, EVENT_ID0);
+    wait_flag(PIPE_V, PIPE_MTE2, EVENT_ID0);
 
     // ── DMA: store g_sum from UB → GM (MTE3 pipe) ────────────────────
     // ── Synchronization: Vec → MTE3 ───────────────────────────────────

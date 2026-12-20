@@ -204,6 +204,8 @@ AICORE void runTTriInv(__gm__ T* vec_in, __gm__ T* vec_out,
 
     set_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
     wait_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+    set_flag(PIPE_S, PIPE_MTE3, EVENT_ID0);
+    wait_flag(PIPE_S, PIPE_MTE3, EVENT_ID0);
     if constexpr (IsBSND) {
       if (valid_size < S) {
         // Store the full width of the valid rows: the result is

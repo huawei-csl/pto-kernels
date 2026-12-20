@@ -39,7 +39,11 @@ AICORE inline void mega_shared_grams_serial(
                                               {1, 1, 1, key_heads * D, 1});
     TLOAD(tail, input);
     pipe_barrier(PIPE_ALL);
-    if (valid != C) TFILLPAD(tail, tail);
+    if (valid != C) {
+      TFILLPAD(tail, tail);
+      set_flag(PIPE_MTE2, PIPE_MTE1, EVENT_ID0);
+      wait_flag(PIPE_MTE2, PIPE_MTE1, EVENT_ID0);
+    }
     TRESHAPE(kt, key);
     TEXTRACT(left, key, 0, 0);
     TEXTRACT(right, kt, 0, 0);
@@ -65,7 +69,11 @@ AICORE inline void mega_shared_grams_serial(
         {1, 1, 1, key_heads * D, 1});
     TLOAD(tail, query_gm);
     pipe_barrier(PIPE_ALL);
-    if (valid != C) TFILLPAD(tail, tail);
+    if (valid != C) {
+      TFILLPAD(tail, tail);
+      set_flag(PIPE_MTE2, PIPE_MTE1, EVENT_ID0);
+      wait_flag(PIPE_MTE2, PIPE_MTE1, EVENT_ID0);
+    }
     TEXTRACT(left, key, 0, 0);
     pipe_barrier(PIPE_ALL);
     // K^T remains in L0B while the Q tile replaces K in L1/L0A.
@@ -150,6 +158,8 @@ AICORE inline void mega_shared_grams_pipelined(
       pipe_barrier(PIPE_ALL);
       TFILLPAD(ktail, ktail);
       TFILLPAD(qtail, qtail);
+      set_flag(PIPE_MTE2, PIPE_MTE1, EVENT_ID0);
+      wait_flag(PIPE_MTE2, PIPE_MTE1, EVENT_ID0);
     }
     if (m != first) wait_flag(PIPE_M, PIPE_MTE1, EVENT_ID0);
     TRESHAPE(kt, key);
