@@ -354,7 +354,9 @@ AICORE inline void softmax_opt_fa_init_impl(
   TROWMAX(new_global_max, input_x, tmp_float);
   kernel_utils::PipeBarrierVec();
   TROWEXPANDSUB(p_tile_f32, input_x, new_global_max);
+  kernel_utils::PipeBarrierVec();
   TMULS(p_tile_f32, p_tile_f32, scale);
+  kernel_utils::PipeBarrierVec();
   TEXP(p_tile_f32, p_tile_f32);
   kernel_utils::PipeBarrierVec();
   TROWSUM(new_global_sum, p_tile_f32, tmp_float);
@@ -447,10 +449,13 @@ AICORE inline void softmax_opt_fa_not_init_impl(
   // tiny logits but explodes at realistic q/k scales.
   TROWEXPANDSUB(p_tile_f32, input_x, new_global_max);
   TMULS(tmp_shw_exp_max, tmp_shw_exp_max, scale);
+  kernel_utils::PipeBarrierVec();
   TMULS(p_tile_f32, p_tile_f32, scale);
   TEXP(tmp_shw_exp_max, tmp_shw_exp_max);
+  kernel_utils::PipeBarrierVec();
   TRESHAPE(tmp_shw_exp_max, exp_max);
   TEXP(p_tile_f32, p_tile_f32);
+  kernel_utils::PipeBarrierVec();
   TRESHAPE(tmp_shw_exp_max, exp_max);
 
   TRESHAPE(p_tile_f32_1d, p_tile_f32);

@@ -491,6 +491,7 @@ AICORE void kda_chunk_h_kernel(__gm__ half* K_handle, __gm__ half* W_handle,
     set_flag(PIPE_V, PIPE_S, EVENT_ID0);
     wait_flag(PIPE_V, PIPE_S, EVENT_ID0);
     TEXPANDS(s_ub, 0.0f);
+    PipeBarrierVec();
     TCVT(s_ub_half, s_ub, pto::RoundMode::CAST_NONE);
     set_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
     wait_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
@@ -764,6 +765,7 @@ AICORE void kda_chunk_h_kernel(__gm__ half* K_handle, __gm__ half* W_handle,
       }
       PipeBarrierVec();
       TADD(s_ub, s_ub, kv_ub);
+      PipeBarrierVec();
 
       // ── 9. Write fp16(S) to workspace WS_S for next chunk's W @ S ────────
       if (ci + 1 < static_cast<int32_t>(num_chunks)) {

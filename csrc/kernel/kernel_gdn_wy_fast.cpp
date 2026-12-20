@@ -409,7 +409,9 @@ AICORE void wy_fast_kernel(__gm__ half* K_handle, __gm__ half* V_handle,
             TCOLEXPAND(beta_2d_ub, beta_r_ub);
 
             TCVT(a1_ub, a1_ub_half, pto::RoundMode::CAST_NONE);
+            PipeBarrierVec();
             TMUL(a2_ub, a1_ub, beta_2d_ub);
+            PipeBarrierVec();
             TCVT(a2_ub_half, a2_ub, pto::RoundMode::CAST_NONE);
 
             if (!first_iter) {
@@ -467,7 +469,9 @@ AICORE void wy_fast_kernel(__gm__ half* K_handle, __gm__ half* V_handle,
             TMOV(g_r_ub, g_ub);
             PipeBarrierVec();
             TCOLEXPAND(g_2d_ub, g_r_ub);
+            PipeBarrierVec();
             TMUL(a1_ub, a1_ub, g_2d_ub);
+            PipeBarrierVec();
             TCVT(a1_ub_half, a1_ub, pto::RoundMode::CAST_NONE);
 
             if (!first_iter) {
@@ -580,7 +584,9 @@ AICORE void wy_fast_kernel(__gm__ half* K_handle, __gm__ half* V_handle,
             TCOLEXPAND(beta_2d_ub, beta_r_ub);
 
             TCVT(a1_ub, a1_ub_half, pto::RoundMode::CAST_NONE);
+            PipeBarrierVec();
             TMUL(a2_ub, a1_ub, beta_2d_ub);
+            PipeBarrierVec();
             TCVT(a2_ub_half, a2_ub, pto::RoundMode::CAST_NONE);
 
             if (!first_iter_v) {
@@ -637,7 +643,9 @@ AICORE void wy_fast_kernel(__gm__ half* K_handle, __gm__ half* V_handle,
             TMOV(g_r_ub, g_ub);
             PipeBarrierVec();
             TCOLEXPAND(g_2d_ub, g_r_ub);
+            PipeBarrierVec();
             TMUL(a1_ub, a1_ub, g_2d_ub);
+            PipeBarrierVec();
             TCVT(a1_ub_half, a1_ub, pto::RoundMode::CAST_NONE);
 
             if (!first_iter_v) {
