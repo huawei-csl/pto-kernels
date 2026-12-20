@@ -635,9 +635,6 @@ AICORE void chunk_h_kernel(__gm__ half* K_handle, __gm__ half* W_handle,
       DynVecTile<half, HalfC, D, pto::PadValue::Zero> k_load(valid_rows_0, D);
       TASSIGN(k_load, K_UB_HALF);
       TLOAD(k_load, k_global);
-      if (valid_rows_0 != HalfC) {
-        TFILLPAD_INPLACE(k_ub_half, k_load);
-      }
     } else {
       // Empty stripe (typically vid=1 on a very short tail chunk): synthesize
       // a zero tile so later full-width vector math and workspace stores still
@@ -655,13 +652,24 @@ AICORE void chunk_h_kernel(__gm__ half* K_handle, __gm__ half* W_handle,
           1, static_cast<int32_t>(valid0));
       TASSIGN(g_load, G_UB);
       TLOAD(g_load, g_global);
-      if (valid0 != C) {
-        TFILLPAD_INPLACE(g_ub, g_load);
-      }
     }
 
     set_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
     wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
+    if ((valid_rows_0 > 0 && valid_rows_0 != HalfC) || valid0 != C) {
+      if (valid_rows_0 > 0 && valid_rows_0 != HalfC) {
+        DynVecTile<half, HalfC, D, pto::PadValue::Zero> k_load(valid_rows_0, D);
+        TASSIGN(k_load, K_UB_HALF);
+        TFILLPAD_INPLACE(k_ub_half, k_load);
+      }
+      if (valid0 != C) {
+        DynVecTile<float, 1, C, pto::PadValue::Zero> g_load(
+            1, static_cast<int32_t>(valid0));
+        TASSIGN(g_load, G_UB);
+        TFILLPAD_INPLACE(g_ub, g_load);
+      }
+      PipeBarrierVec();
+    }
 
     for (int32_t ci = 0; ci < static_cast<int32_t>(num_chunks); ++ci) {
       int64_t chunk_start = bos + static_cast<int64_t>(ci) * C;
@@ -685,9 +693,6 @@ AICORE void chunk_h_kernel(__gm__ half* K_handle, __gm__ half* W_handle,
         DynVecTile<half, HalfC, D, pto::PadValue::Zero> u_load(valid_rows, D);
         TASSIGN(u_load, U_UB_HALF);
         TLOAD(u_load, u_global);
-        if (valid_rows != HalfC) {
-          TFILLPAD_INPLACE(u_ub_half, u_load);
-        }
       } else {
         // No live rows for this stripe in the current chunk; keep the tile
         // explicitly zero-padded so the remainder of the recurrence logic can
@@ -718,6 +723,12 @@ AICORE void chunk_h_kernel(__gm__ half* K_handle, __gm__ half* W_handle,
 
       set_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
       wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
+      if (valid_rows > 0 && valid_rows != HalfC) {
+        DynVecTile<half, HalfC, D, pto::PadValue::Zero> u_load(valid_rows, D);
+        TASSIGN(u_load, U_UB_HALF);
+        TFILLPAD_INPLACE(u_ub_half, u_load);
+        PipeBarrierVec();
+      }
       TCVT(u_ub, u_ub_half, pto::RoundMode::CAST_NONE);
 
       TileUbDataDN<float, HalfC, 1, HalfC, 1> coeff_col_ub;
@@ -823,9 +834,6 @@ AICORE void chunk_h_kernel(__gm__ half* K_handle, __gm__ half* W_handle,
               next_valid_rows, D);
           TASSIGN(k_load, K_UB_HALF);
           TLOAD(k_load, k_global);
-          if (next_valid_rows != HalfC) {
-            TFILLPAD_INPLACE(k_ub_half, k_load);
-          }
         } else {
           // Same tail-safe zero materialization for the prefetch path: the next
           // chunk may have no rows in this stripe even though the other stripe
@@ -843,9 +851,6 @@ AICORE void chunk_h_kernel(__gm__ half* K_handle, __gm__ half* W_handle,
               1, static_cast<int32_t>(next_valid));
           TASSIGN(g_load, G_UB);
           TLOAD(g_load, g_global);
-          if (next_valid != C) {
-            TFILLPAD_INPLACE(g_ub, g_load);
-          }
         }
       }
 
@@ -917,6 +922,28 @@ AICORE void chunk_h_kernel(__gm__ half* K_handle, __gm__ half* W_handle,
       if (ci + 1 < static_cast<int32_t>(num_chunks)) {
         set_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
         wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
+        int64_t next_valid = slen - static_cast<int64_t>(ci + 1) * C;
+        if (next_valid > C) next_valid = C;
+        int32_t next_valid_rows = static_cast<int32_t>(
+            next_valid - static_cast<int64_t>(vid) * HalfC);
+        if (next_valid_rows < 0) next_valid_rows = 0;
+        if (next_valid_rows > HalfC) next_valid_rows = HalfC;
+        if ((next_valid_rows > 0 && next_valid_rows != HalfC) ||
+            next_valid != C) {
+          if (next_valid_rows > 0 && next_valid_rows != HalfC) {
+            DynVecTile<half, HalfC, D, pto::PadValue::Zero> k_load(
+                next_valid_rows, D);
+            TASSIGN(k_load, K_UB_HALF);
+            TFILLPAD_INPLACE(k_ub_half, k_load);
+          }
+          if (next_valid != C) {
+            DynVecTile<float, 1, C, pto::PadValue::Zero> g_load(
+                1, static_cast<int32_t>(next_valid));
+            TASSIGN(g_load, G_UB);
+            TFILLPAD_INPLACE(g_ub, g_load);
+          }
+          PipeBarrierVec();
+        }
       }
     }
 

@@ -368,9 +368,6 @@ AICORE void wy_fast_kernel(__gm__ half* K_handle, __gm__ half* V_handle,
                   1, valid_rows);
               TASSIGN(beta_load, BetaHalfUbAddr);
               TLOAD(beta_load, beta_global);
-              if (valid_rows != ChunkSize) {
-                TFILLPAD_INPLACE(beta_ub_half, beta_load);
-              }
             }
 
             // Load A sub-block [local_rows × C] from [total_tokens, H, C]
@@ -388,9 +385,6 @@ AICORE void wy_fast_kernel(__gm__ half* K_handle, __gm__ half* V_handle,
                   a_load(local_rows, ChunkSize);
               TASSIGN(a_load, A1HalfUbAddr);
               TLOAD(a_load, a_global);
-              if (local_rows != HalfChunk) {
-                TFILLPAD_INPLACE(a1_ub_half, a_load);
-              }
             } else {
               // Empty lower-half tail: zero-fill so Cube sees valid padding
               TEXPANDS(a1_ub, 0.0f);
@@ -400,6 +394,22 @@ AICORE void wy_fast_kernel(__gm__ half* K_handle, __gm__ half* V_handle,
 
             set_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
             wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
+            if (valid_rows != ChunkSize ||
+                (local_rows > 0 && local_rows != HalfChunk)) {
+              if (valid_rows != ChunkSize) {
+                DynVecTile<half, 1, ChunkSize, pto::PadValue::Zero> beta_load(
+                    1, valid_rows);
+                TASSIGN(beta_load, BetaHalfUbAddr);
+                TFILLPAD_INPLACE(beta_ub_half, beta_load);
+              }
+              if (local_rows > 0 && local_rows != HalfChunk) {
+                DynVecTile<half, HalfChunk, ChunkSize, pto::PadValue::Zero>
+                    a_load(local_rows, ChunkSize);
+                TASSIGN(a_load, A1HalfUbAddr);
+                TFILLPAD_INPLACE(a1_ub_half, a_load);
+              }
+              PipeBarrierVec();
+            }
 
             // A2 = A * beta_2d   (beta broadcast along columns)
             TCVT(beta_ub, beta_ub_half, pto::RoundMode::CAST_NONE);
@@ -451,13 +461,13 @@ AICORE void wy_fast_kernel(__gm__ half* K_handle, __gm__ half* V_handle,
                   1, valid_rows);
               TASSIGN(g_load, GUbAddr);
               TLOAD(g_load, g_global);
+              set_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
+              wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
               if (valid_rows != ChunkSize) {
                 TFILLPAD_INPLACE(g_ub, g_load);
+                PipeBarrierVec();
               }
             }
-
-            set_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
-            wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
 
             // A1 = A * (exp(g)*beta)_2d
             TEXP(g_ub, g_ub);
@@ -540,9 +550,6 @@ AICORE void wy_fast_kernel(__gm__ half* K_handle, __gm__ half* V_handle,
                   1, valid_rows);
               TASSIGN(beta_load, BetaHalfUbAddr);
               TLOAD(beta_load, beta_global);
-              if (valid_rows != ChunkSize) {
-                TFILLPAD_INPLACE(beta_ub_half, beta_load);
-              }
             }
 
             // Load A sub-block
@@ -560,9 +567,6 @@ AICORE void wy_fast_kernel(__gm__ half* K_handle, __gm__ half* V_handle,
                   a_load(local_rows, ChunkSize);
               TASSIGN(a_load, A1HalfUbAddr);
               TLOAD(a_load, a_global);
-              if (local_rows != HalfChunk) {
-                TFILLPAD_INPLACE(a1_ub_half, a_load);
-              }
             } else {
               TEXPANDS(a1_ub, 0.0f);
               PipeBarrierVec();
@@ -571,6 +575,22 @@ AICORE void wy_fast_kernel(__gm__ half* K_handle, __gm__ half* V_handle,
 
             set_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
             wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
+            if (valid_rows != ChunkSize ||
+                (local_rows > 0 && local_rows != HalfChunk)) {
+              if (valid_rows != ChunkSize) {
+                DynVecTile<half, 1, ChunkSize, pto::PadValue::Zero> beta_load(
+                    1, valid_rows);
+                TASSIGN(beta_load, BetaHalfUbAddr);
+                TFILLPAD_INPLACE(beta_ub_half, beta_load);
+              }
+              if (local_rows > 0 && local_rows != HalfChunk) {
+                DynVecTile<half, HalfChunk, ChunkSize, pto::PadValue::Zero>
+                    a_load(local_rows, ChunkSize);
+                TASSIGN(a_load, A1HalfUbAddr);
+                TFILLPAD_INPLACE(a1_ub_half, a_load);
+              }
+              PipeBarrierVec();
+            }
 
             // A2 = A * beta_2d
             TCVT(beta_ub, beta_ub_half, pto::RoundMode::CAST_NONE);
@@ -621,13 +641,13 @@ AICORE void wy_fast_kernel(__gm__ half* K_handle, __gm__ half* V_handle,
                   1, valid_rows);
               TASSIGN(g_load, GUbAddr);
               TLOAD(g_load, g_global);
+              set_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
+              wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
               if (valid_rows != ChunkSize) {
                 TFILLPAD_INPLACE(g_ub, g_load);
+                PipeBarrierVec();
               }
             }
-
-            set_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
-            wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
 
             // A1 = A * (exp(g)*beta)_2d
             TEXP(g_ub, g_ub);

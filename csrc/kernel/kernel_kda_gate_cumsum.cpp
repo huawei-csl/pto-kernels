@@ -146,14 +146,15 @@ AICORE inline void kda_gate_cumsum_kernel(__gm__ half* g_ptr,
               valid, ColTile);
           TASSIGN(g_load, GHalfAddr);
           TLOAD(g_load, g_gm);
+          set_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
+          wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
           if (valid != ChunkSize || ColTile != CTC) {
             UbND<half, ChunkSize, CTC, ChunkSize, CTC, PadValue::Zero> g_pad;
             TASSIGN(g_pad, GHalfAddr);
             TFILLPAD_INPLACE(g_pad, g_load);
+            PipeBarrierVec();
           }
         }
-        set_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
-        wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
 
         // Cast g fp16 → fp32 (accumulate in fp32 to avoid precision loss).
         {
@@ -241,15 +242,16 @@ AICORE inline void kda_gate_cumsum_kernel(__gm__ half* g_ptr,
                   g_load(valid, ColTile);
               TASSIGN(g_load, GHalfAddr);
               TLOAD(g_load, g_gm);
+              set_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
+              wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
               if (valid != ChunkSize || ColTile != CTC) {
                 UbND<half, ChunkSize, CTC, ChunkSize, CTC, PadValue::Zero>
                     g_pad;
                 TASSIGN(g_pad, GHalfAddr);
                 TFILLPAD_INPLACE(g_pad, g_load);
+                PipeBarrierVec();
               }
             }
-            set_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
-            wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
 
             {
               UbND<half, ChunkSize, CTC> g_h;

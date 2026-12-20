@@ -347,11 +347,6 @@ AICORE void kkt_kernel(__gm__ half* K_handle, __gm__ half* Beta_handle,
               1, valid_rows);
           TASSIGN(_ld, GUbAddr);
           TLOAD(_ld, _gm);
-          if (valid_rows != ChunkSize) {
-            UbND<float, 1, ChunkSize, 1, ChunkSize, PadValue::Zero> _pd;
-            TASSIGN(_pd, GUbAddr);
-            TFILLPAD_INPLACE(_pd, _ld);
-          }
         }
 
         {
@@ -366,11 +361,28 @@ AICORE void kkt_kernel(__gm__ half* K_handle, __gm__ half* Beta_handle,
               1, local_valid);
           TASSIGN(_ld, BetaHalfUbAddr);
           TLOAD(_ld, _gm);
+        }
+
+        if (valid_rows != ChunkSize || local_valid != HalfChunk) {
+          set_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
+          wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
+          if (valid_rows != ChunkSize) {
+            UbND<float, 1, ChunkSize, DYNAMIC, DYNAMIC, PadValue::Zero> _ld(
+                1, valid_rows);
+            TASSIGN(_ld, GUbAddr);
+            UbND<float, 1, ChunkSize, 1, ChunkSize, PadValue::Zero> _pd;
+            TASSIGN(_pd, GUbAddr);
+            TFILLPAD_INPLACE(_pd, _ld);
+          }
           if (local_valid != HalfChunk) {
+            UbND<half, 1, HalfChunk, DYNAMIC, DYNAMIC, PadValue::Zero> _ld(
+                1, local_valid);
+            TASSIGN(_ld, BetaHalfUbAddr);
             UbND<half, 1, HalfChunk, 1, HalfChunk, PadValue::Zero> _pd;
             TASSIGN(_pd, BetaHalfUbAddr);
             TFILLPAD_INPLACE(_pd, _ld);
           }
+          PipeBarrierVec();
         }
       }
 

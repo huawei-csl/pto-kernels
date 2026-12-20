@@ -199,14 +199,15 @@ AICORE void cumsum_kernel_varlen(__gm__ float* g_ptr, __gm__ float* g_sum_ptr,
               valid, NumHeads);
           TASSIGN(g_load, GUbAddr);
           TLOAD(g_load, g_gm);
+          set_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
+          wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
           if (valid != ChunkSize || NumHeads != HTC) {
             UbND<float, ChunkSize, HTC, ChunkSize, HTC, PadValue::Zero> g_pad;
             TASSIGN(g_pad, GUbAddr);
             TFILLPAD_INPLACE(g_pad, g_load);
+            PipeBarrierVec();
           }
         }
-        set_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
-        wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
 
         // Prefix sum: acc = g[0]; g_sum[0] = acc
         UbND<float, 1, HTC> g_row_0;
@@ -378,6 +379,17 @@ AICORE void cumsum_kernel_static(__gm__ float* g_ptr, __gm__ float* g_sum_ptr,
       // engine can do other work while DMA is in progress. You must call
       // set_flag/wait_flag before reading the loaded data.
       TLOAD(g_load, g_gm);
+      // ── Synchronization: MTE2 → Vec ────────────────────────────────────
+      // set_flag(PIPE_MTE2, PIPE_V, EVENT_ID0): Signal from MTE2 (DMA load
+      //   engine) to Vec (SIMD engine) that the DMA transfer is complete.
+      // wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0): Vec waits here until MTE2
+      //   has set the flag. After this, UB data from TLOAD is safe to read.
+      // Think of it as: torch.cuda.synchronize() but fine-grained per pipe.
+      // EVENT_ID0 is a semaphore index (0-7 available).
+      // MTE2 → Vec sync: wait for DMA load to finish before Vec (including
+      // TFILLPAD_INPLACE) touches UB.
+      set_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
+      wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
       if (valid != ChunkSize || NumHeads != HTC) {
         UbND<float, ChunkSize, HTC, ChunkSize, HTC, PadValue::Zero> g_pad;
         TASSIGN(g_pad, GUbAddr);
@@ -389,18 +401,9 @@ AICORE void cumsum_kernel_static(__gm__ float* g_ptr, __gm__ float* g_sum_ptr,
         // This ensures downstream Vec operations see clean zeros in padded
         // regions.
         TFILLPAD_INPLACE(g_pad, g_load);
+        PipeBarrierVec();
       }
     }
-    // ── Synchronization: MTE2 → Vec ────────────────────────────────────
-    // set_flag(PIPE_MTE2, PIPE_V, EVENT_ID0): Signal from MTE2 (DMA load
-    //   engine) to Vec (SIMD engine) that the DMA transfer is complete.
-    // wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0): Vec waits here until MTE2
-    //   has set the flag. After this, UB data from TLOAD is safe to read.
-    // Think of it as: torch.cuda.synchronize() but fine-grained per pipe.
-    // EVENT_ID0 is a semaphore index (0-7 available).
-    // MTE2 → Vec sync: wait for DMA load to finish before Vec reads UB
-    set_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
-    wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
 
     // ── Vec compute: prefix sum over rows (all H heads in parallel) ───
     // Row 0: acc[h] = g[0,h];  g_sum[0,h] = acc[h]

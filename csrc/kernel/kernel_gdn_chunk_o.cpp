@@ -802,14 +802,15 @@ static AICORE void chunk_o_kernel(
               1, valid_rows);
           TASSIGN(_ld, GUbAddr);
           TLOAD(_ld, _gm);
+          set_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
+          wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
           if (valid_rows != ChunkSize) {
             UbND<float, 1, ChunkSize, 1, ChunkSize, PadValue::Zero> _pd;
             TASSIGN(_pd, GUbAddr);
             TFILLPAD_INPLACE(_pd, _ld);
+            PipeBarrierVec();
           }
         }
-        set_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
-        wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
 
         // ── Compute gating coefficients ────────────────────────────────
         // coeff[i,j] = exp(min(g[i] - g[j], 0)) * mask[i,j]
@@ -874,13 +875,14 @@ static AICORE void chunk_o_kernel(
             local_rows, ChunkSize);
         TASSIGN(_ld, QKHalfUbAddr);
         TLOAD(_ld, _gm);
+        set_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
+        wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
         if (local_rows != HalfChunk) {
           TFILLPAD_INPLACE(qk_ub_half, _ld);
+          PipeBarrierVec();
         }
       }
 
-      set_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
-      wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
       TCVT(qk_ub, qk_ub_half, pto::RoundMode::CAST_NONE);
 
       set_flag(PIPE_V, PIPE_MTE2, EVENT_ID0);
@@ -899,9 +901,6 @@ static AICORE void chunk_o_kernel(
             local_rows, HiddenSize);
         TASSIGN(_ld, QSHalfUbAddr);
         TLOAD(_ld, _gm);
-        if (local_rows != HalfChunk) {
-          TFILLPAD_INPLACE(qs_ub_half, _ld);
-        }
       }
 
       // ── Apply gating: QK_gated = QK * coeff ─────────────────────────
@@ -937,6 +936,13 @@ static AICORE void chunk_o_kernel(
       // ── Scale QS by exp(g): QS_gated = QS * exp(g_row) ──────────────
       set_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
       wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
+      if (local_rows != HalfChunk) {
+        UbND<half, HalfChunk, HiddenSize, DYNAMIC, DYNAMIC, PadValue::Zero> _ld(
+            local_rows, HiddenSize);
+        TASSIGN(_ld, QSHalfUbAddr);
+        TFILLPAD_INPLACE(qs_ub_half, _ld);
+        PipeBarrierVec();
+      }
       TCVT(qs_ub, qs_ub_half, pto::RoundMode::CAST_NONE);
       UbND<float, HalfChunk, HiddenSize> g_exp_2d;
       TASSIGN(g_exp_2d, CoeffUbAddr);
@@ -967,13 +973,13 @@ static AICORE void chunk_o_kernel(
             local_rows, HiddenSize);
         TASSIGN(_ld, OHalfUbAddr);
         TLOAD(_ld, _gm);
+        set_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
+        wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
         if (local_rows != HalfChunk) {
           TFILLPAD_INPLACE(o_ub_half, _ld);
+          PipeBarrierVec();
         }
       }
-
-      set_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
-      wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
 
       // ── Combine: O = QS_gated + QKV ─────────────────────────────────
       TCVT(o_ub, o_ub_half, pto::RoundMode::CAST_NONE);
@@ -1051,14 +1057,15 @@ static AICORE void chunk_o_kernel(
                     1, valid_rows);
                 TASSIGN(_ld, GUbAddr);
                 TLOAD(_ld, _gm);
+                set_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
+                wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
                 if (valid_rows != ChunkSize) {
                   UbND<float, 1, ChunkSize, 1, ChunkSize, PadValue::Zero> _pd;
                   TASSIGN(_pd, GUbAddr);
                   TFILLPAD_INPLACE(_pd, _ld);
+                  PipeBarrierVec();
                 }
               }
-              set_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
-              wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
 
               // Compute gating coefficients
               UbND<float, 1, HalfChunk> g_ub_temp_v;
@@ -1123,13 +1130,14 @@ static AICORE void chunk_o_kernel(
                     _ld(local_rows, ChunkSize);
                 TASSIGN(_ld, QKHalfUbAddr);
                 TLOAD(_ld, _gm);
+                set_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
+                wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
                 if (local_rows != HalfChunk) {
                   TFILLPAD_INPLACE(qk_ub_half, _ld);
+                  PipeBarrierVec();
                 }
               }
 
-              set_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
-              wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
               TCVT(qk_ub, qk_ub_half, pto::RoundMode::CAST_NONE);
 
               set_flag(PIPE_V, PIPE_MTE2, EVENT_ID0);
@@ -1151,9 +1159,6 @@ static AICORE void chunk_o_kernel(
                     _ld(local_rows, HiddenSize);
                 TASSIGN(_ld, QSHalfUbAddr);
                 TLOAD(_ld, _gm);
-                if (local_rows != HalfChunk) {
-                  TFILLPAD_INPLACE(qs_ub_half, _ld);
-                }
               }
 
               TMUL(qk_ub, qk_ub, coeff_ub);
@@ -1189,6 +1194,14 @@ static AICORE void chunk_o_kernel(
               // Scale QS by exp(g)
               set_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
               wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
+              if (local_rows != HalfChunk) {
+                UbND<half, HalfChunk, HiddenSize, DYNAMIC, DYNAMIC,
+                     PadValue::Zero>
+                    _ld(local_rows, HiddenSize);
+                TASSIGN(_ld, QSHalfUbAddr);
+                TFILLPAD_INPLACE(qs_ub_half, _ld);
+                PipeBarrierVec();
+              }
               TCVT(qs_ub, qs_ub_half, pto::RoundMode::CAST_NONE);
 
               UbND<float, HalfChunk, HiddenSize> g_exp_2d_v;
@@ -1222,13 +1235,13 @@ static AICORE void chunk_o_kernel(
                     _ld(local_rows, HiddenSize);
                 TASSIGN(_ld, OHalfUbAddr);
                 TLOAD(_ld, _gm);
+                set_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
+                wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
                 if (local_rows != HalfChunk) {
                   TFILLPAD_INPLACE(o_ub_half, _ld);
+                  PipeBarrierVec();
                 }
               }
-
-              set_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
-              wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
 
               // O = QS_gated + QKV
               TCVT(o_ub, o_ub_half, pto::RoundMode::CAST_NONE);
