@@ -554,12 +554,13 @@ AICORE void kda_chunk_h_kernel(__gm__ half* K_handle, __gm__ half* W_handle,
                                                                      K_DIM);
           TASSIGN(k_load, K_UB_HALF);
           TLOAD(k_load, k_global);
+          set_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
+          wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
           if (valid_rows != HalfC) {
             TFILLPAD_INPLACE(k_stg_full, k_load);
+            PipeBarrierVec();
           }
         }
-        set_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
-        wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
         {
           TileUbDataND<half, HalfC, K_DIM, HalfC, K_DIM> k_stg_cvt;
           TASSIGN(k_stg_cvt, K_UB_HALF);
@@ -577,12 +578,13 @@ AICORE void kda_chunk_h_kernel(__gm__ half* K_handle, __gm__ half* W_handle,
               valid_rows, K_DIM);
           TASSIGN(g_load, GCS_UB);
           TLOAD(g_load, g_global);
+          set_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
+          wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
           if (valid_rows != HalfC) {
             TFILLPAD_INPLACE(g_stg_full, g_load);
+            PipeBarrierVec();
           }
         }
-        set_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
-        wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
       } else {
         TEXPANDS(k_ub, 0.0f);
         TEXPANDS(gcs_ub, 0.0f);
@@ -630,13 +632,12 @@ AICORE void kda_chunk_h_kernel(__gm__ half* K_handle, __gm__ half* W_handle,
                                                                    V_DIM);
         TASSIGN(u_load, U_UB_HALF);
         TLOAD(u_load, u_global);
-        if (valid_rows != HalfC) {
-          TFILLPAD_INPLACE(u_stg_full, u_load);
-        }
-      }
-      if (valid_rows > 0) {
         set_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
         wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
+        if (valid_rows != HalfC) {
+          TFILLPAD_INPLACE(u_stg_full, u_load);
+          PipeBarrierVec();
+        }
         {
           TileUbDataND<half, HalfC, V_DIM, HalfC, V_DIM> u_stg_cvt;
           TASSIGN(u_stg_cvt, U_UB_HALF);

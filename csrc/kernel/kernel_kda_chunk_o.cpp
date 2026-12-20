@@ -404,12 +404,13 @@ AICORE void kda_chunk_o_kernel(__gm__ half* Q_handle, __gm__ half* K_handle,
                                                                      K_DIM);
           TASSIGN(q_load, SLOT_D_ADDR);
           TLOAD(q_load, q_global);
+          set_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
+          wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
           if (valid_rows != HalfC) {
             TFILLPAD_INPLACE(q_stg_full, q_load);
+            PipeBarrierVec();
           }
         }
-        set_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
-        wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
         {
           TileUbDataND<half, HalfC, K_DIM, HalfC, K_DIM> q_stg_cvt;
           TASSIGN(q_stg_cvt, SLOT_D_ADDR);
@@ -427,12 +428,13 @@ AICORE void kda_chunk_o_kernel(__gm__ half* Q_handle, __gm__ half* K_handle,
               valid_rows, K_DIM);
           TASSIGN(g_load, SLOT_A_ADDR);
           TLOAD(g_load, g_global);
+          set_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
+          wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
           if (valid_rows != HalfC) {
             TFILLPAD_INPLACE(g_stg_full, g_load);
+            PipeBarrierVec();
           }
         }
-        set_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
-        wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
       } else {
         TEXPANDS(q_ub, 0.0f);
         TEXPANDS(g_ub, 0.0f);
@@ -590,11 +592,12 @@ AICORE void kda_chunk_o_kernel(__gm__ half* Q_handle, __gm__ half* K_handle,
                                                                      V_DIM);
           TASSIGN(v_load, SLOT_D_ADDR);
           TLOAD(v_load, v_global);
-          if (valid_rows != HalfC) {
-            TFILLPAD_INPLACE(vh_ub, v_load);
-          }
           set_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
           wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
+          if (valid_rows != HalfC) {
+            TFILLPAD_INPLACE(vh_ub, v_load);
+            PipeBarrierVec();
+          }
           TCVT(v_f_ub, vh_ub, pto::RoundMode::CAST_NONE);
           PipeBarrierVec();
         } else {

@@ -381,9 +381,6 @@ AICORE void kda_wy_kernel(__gm__ half* K_handle, __gm__ half* V_handle,
                   1, valid_rows);
               TASSIGN(beta_load, BetaUbAddr);
               TLOAD(beta_load, beta_global);
-              if (valid_rows != ChunkSize) {
-                TFILLPAD_INPLACE(beta_ub, beta_load);
-              }
             }
 
             // INV comes in BSND [B, T, HV, C] (output of solve_tril.float()).
@@ -399,17 +396,10 @@ AICORE void kda_wy_kernel(__gm__ half* K_handle, __gm__ half* V_handle,
               GmStride2D a_stride(NumHeads * ChunkSize);
               GmTensor2D<half> a_global(A_handle + a_gm_offset, a_shape,
                                         a_stride);
-              TileUbDataND<half, HalfChunk, ChunkSize, HalfChunk, ChunkSize,
-                           pto::PadValue::Zero>
-                  a_stg_full;
-              TASSIGN(a_stg_full, A2HalfUbAddr);
               DynVecTile<half, HalfChunk, ChunkSize, pto::PadValue::Zero>
                   a_load(local_rows, ChunkSize);
               TASSIGN(a_load, A2HalfUbAddr);
               TLOAD(a_load, a_global);
-              if (local_rows != HalfChunk) {
-                TFILLPAD_INPLACE(a_stg_full, a_load);
-              }
             } else {
               // Fully empty lower-half stripe: emit zeros so the workspace tile
               // for this sub-block stays well-defined.
@@ -420,6 +410,26 @@ AICORE void kda_wy_kernel(__gm__ half* K_handle, __gm__ half* V_handle,
 
             set_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
             wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
+            if (valid_rows != ChunkSize ||
+                (local_rows > 0 && local_rows != HalfChunk)) {
+              if (valid_rows != ChunkSize) {
+                DynVecTile<half, 1, ChunkSize, pto::PadValue::Zero> beta_load(
+                    1, valid_rows);
+                TASSIGN(beta_load, BetaUbAddr);
+                TFILLPAD_INPLACE(beta_ub, beta_load);
+              }
+              if (local_rows > 0 && local_rows != HalfChunk) {
+                TileUbDataND<half, HalfChunk, ChunkSize, HalfChunk, ChunkSize,
+                             pto::PadValue::Zero>
+                    a_stg_full;
+                TASSIGN(a_stg_full, A2HalfUbAddr);
+                DynVecTile<half, HalfChunk, ChunkSize, pto::PadValue::Zero>
+                    a_load(local_rows, ChunkSize);
+                TASSIGN(a_load, A2HalfUbAddr);
+                TFILLPAD_INPLACE(a_stg_full, a_load);
+              }
+              PipeBarrierVec();
+            }
 
             if (local_rows > 0) {
               TCVT(beta_r_ub, beta_ub, pto::RoundMode::CAST_NONE);
@@ -485,12 +495,13 @@ AICORE void kda_wy_kernel(__gm__ half* K_handle, __gm__ half* V_handle,
                     k_load(local_rows, HiddenSize);
                 TASSIGN(k_load, KeffHalfUbAddr);
                 TLOAD(k_load, k_global);
+                set_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
+                wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
                 if (local_rows != HalfChunk) {
                   TFILLPAD_INPLACE(k_stg_full, k_load);
+                  PipeBarrierVec();
                 }
               }
-              set_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
-              wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
               {
                 TileUbDataND<half, HalfChunk, HiddenSize, HalfChunk, HiddenSize>
                     k_stg_cvt;
@@ -511,12 +522,13 @@ AICORE void kda_wy_kernel(__gm__ half* K_handle, __gm__ half* V_handle,
                     g_load(local_rows, HiddenSize);
                 TASSIGN(g_load, GcsUbAddr);
                 TLOAD(g_load, g_global);  // g_cs fp32 → gcs_ub directly
+                set_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
+                wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
                 if (local_rows != HalfChunk) {
                   TFILLPAD_INPLACE(g_stg_full, g_load);
+                  PipeBarrierVec();
                 }
               }
-              set_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
-              wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
               // exp(g_cs) in-place over gcs_ub, then K_eff = k * exp(g_cs).
               TEXP(gcs_ub, gcs_ub);
               PipeBarrierVec();
@@ -599,9 +611,6 @@ AICORE void kda_wy_kernel(__gm__ half* K_handle, __gm__ half* V_handle,
                   1, valid_rows);
               TASSIGN(beta_load, BetaUbAddr);
               TLOAD(beta_load, beta_global);
-              if (valid_rows != ChunkSize) {
-                TFILLPAD_INPLACE(beta_ub, beta_load);
-              }
             }
 
             if (local_rows > 0) {
@@ -614,17 +623,10 @@ AICORE void kda_wy_kernel(__gm__ half* K_handle, __gm__ half* V_handle,
               GmStride2D a_stride(NumHeads * ChunkSize);
               GmTensor2D<half> a_global(A_handle + a_gm_offset, a_shape,
                                         a_stride);
-              TileUbDataND<half, HalfChunk, ChunkSize, HalfChunk, ChunkSize,
-                           pto::PadValue::Zero>
-                  a_stg_full;
-              TASSIGN(a_stg_full, A2HalfUbAddr);
               DynVecTile<half, HalfChunk, ChunkSize, pto::PadValue::Zero>
                   a_load(local_rows, ChunkSize);
               TASSIGN(a_load, A2HalfUbAddr);
               TLOAD(a_load, a_global);
-              if (local_rows != HalfChunk) {
-                TFILLPAD_INPLACE(a_stg_full, a_load);
-              }
             } else {
               TEXPANDS(a2_ub, 0.0f);
               PipeBarrierVec();
@@ -633,6 +635,26 @@ AICORE void kda_wy_kernel(__gm__ half* K_handle, __gm__ half* V_handle,
 
             set_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
             wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
+            if (valid_rows != ChunkSize ||
+                (local_rows > 0 && local_rows != HalfChunk)) {
+              if (valid_rows != ChunkSize) {
+                DynVecTile<half, 1, ChunkSize, pto::PadValue::Zero> beta_load(
+                    1, valid_rows);
+                TASSIGN(beta_load, BetaUbAddr);
+                TFILLPAD_INPLACE(beta_ub, beta_load);
+              }
+              if (local_rows > 0 && local_rows != HalfChunk) {
+                TileUbDataND<half, HalfChunk, ChunkSize, HalfChunk, ChunkSize,
+                             pto::PadValue::Zero>
+                    a_stg_full;
+                TASSIGN(a_stg_full, A2HalfUbAddr);
+                DynVecTile<half, HalfChunk, ChunkSize, pto::PadValue::Zero>
+                    a_load(local_rows, ChunkSize);
+                TASSIGN(a_load, A2HalfUbAddr);
+                TFILLPAD_INPLACE(a_stg_full, a_load);
+              }
+              PipeBarrierVec();
+            }
 
             if (local_rows > 0) {
               TCVT(beta_r_ub, beta_ub, pto::RoundMode::CAST_NONE);
@@ -694,12 +716,13 @@ AICORE void kda_wy_kernel(__gm__ half* K_handle, __gm__ half* V_handle,
                     k_load(local_rows, HiddenSize);
                 TASSIGN(k_load, KeffHalfUbAddr);
                 TLOAD(k_load, k_global);
+                set_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
+                wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
                 if (local_rows != HalfChunk) {
                   TFILLPAD_INPLACE(k_stg_full, k_load);
+                  PipeBarrierVec();
                 }
               }
-              set_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
-              wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
               {
                 TileUbDataND<half, HalfChunk, HiddenSize, HalfChunk, HiddenSize>
                     k_stg_cvt;
@@ -720,12 +743,13 @@ AICORE void kda_wy_kernel(__gm__ half* K_handle, __gm__ half* V_handle,
                     g_load(local_rows, HiddenSize);
                 TASSIGN(g_load, GcsUbAddr);
                 TLOAD(g_load, g_global);  // g_cs fp32 → gcs_ub directly
+                set_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
+                wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
                 if (local_rows != HalfChunk) {
                   TFILLPAD_INPLACE(g_stg_full, g_load);
+                  PipeBarrierVec();
                 }
               }
-              set_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
-              wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID0);
               TEXP(gcs_ub, gcs_ub);
               PipeBarrierVec();
               TMUL(keff_ub, k_ub, gcs_ub);
