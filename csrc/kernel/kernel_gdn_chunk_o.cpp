@@ -824,6 +824,7 @@ static AICORE void chunk_o_kernel(
         TASSIGN(g_v_col, GvUbAddr);
         TROWEXPAND(g_r_2d, g_v_col);
         TCOLEXPAND(coeff_ub, g_ub);
+        PipeBarrierVec();
         TSUB(coeff_ub, g_r_2d, coeff_ub);
         PipeBarrierVec();
         TMINS(coeff_ub, coeff_ub, 0.0f);
@@ -905,7 +906,9 @@ static AICORE void chunk_o_kernel(
       }
 
       // ── Apply gating: QK_gated = QK * coeff ─────────────────────────
+      PipeBarrierVec();
       TMUL(qk_ub, qk_ub, coeff_ub);
+      PipeBarrierVec();
       TCVT(qk_ub_half, qk_ub, pto::RoundMode::CAST_NONE);
 
       // ── Store QK_gated [C/2 × C] → workspace for Cube's GEMM 3 ─────
@@ -977,7 +980,9 @@ static AICORE void chunk_o_kernel(
 
       // ── Combine: O = QS_gated + QKV ─────────────────────────────────
       TCVT(o_ub, o_ub_half, pto::RoundMode::CAST_NONE);
+      PipeBarrierVec();
       TADD(o_ub, qs_ub, o_ub);
+      PipeBarrierVec();
       TCVT(o_ub_half, o_ub, pto::RoundMode::CAST_NONE);
 
       // ── Store O [C/2 × D] → GM in BSND layout ───────────────────────
@@ -1073,6 +1078,7 @@ static AICORE void chunk_o_kernel(
               TASSIGN(g_v_col_v, GvUbAddr);
               TROWEXPAND(g_r_2d_v, g_v_col_v);
               TCOLEXPAND(coeff_ub, g_ub);
+              PipeBarrierVec();
               TSUB(coeff_ub, g_r_2d_v, coeff_ub);
               PipeBarrierVec();
               TMINS(coeff_ub, coeff_ub, 0.0f);
@@ -1156,7 +1162,9 @@ static AICORE void chunk_o_kernel(
                 }
               }
 
+              PipeBarrierVec();
               TMUL(qk_ub, qk_ub, coeff_ub);
+              PipeBarrierVec();
               TCVT(qk_ub_half, qk_ub, pto::RoundMode::CAST_NONE);
 
               // Store QK_gated → workspace
@@ -1232,7 +1240,9 @@ static AICORE void chunk_o_kernel(
 
               // O = QS_gated + QKV
               TCVT(o_ub, o_ub_half, pto::RoundMode::CAST_NONE);
+              PipeBarrierVec();
               TADD(o_ub, qs_ub, o_ub);
+              PipeBarrierVec();
               TCVT(o_ub_half, o_ub, pto::RoundMode::CAST_NONE);
 
               // Store O → GM

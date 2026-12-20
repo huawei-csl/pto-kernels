@@ -435,8 +435,11 @@ AICORE void kkt_kernel(__gm__ half* K_handle, __gm__ half* Beta_handle,
 
         // ── Apply gating and mask: A = KK^T · coeff · mask ───────────
         TCVT(a_ub, a_ub_half, pto::RoundMode::CAST_NONE);
+        PipeBarrierVec();
         TMUL(a_ub, a_ub, coeff_ub);
+        PipeBarrierVec();
         TMUL(a_ub, a_ub, msk_ub);
+        PipeBarrierVec();
         TCVT(a_ub_half, a_ub, pto::RoundMode::CAST_NONE);
 
         set_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
