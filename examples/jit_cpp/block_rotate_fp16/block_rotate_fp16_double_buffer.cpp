@@ -118,12 +118,17 @@ AICORE void runBlockRotate(__gm__ half* a, __gm__ half* b, __gm__ half* c,
   uint32_t next_load = core_id;
   uint32_t remaining_tiles = batches_per_core;
   uint32_t tiles_done = 0;
+  bool l1_buf_busy[2] = {false, false};
 
   // --- Main loop: each round can process up to 2 * DEPTH tiles (8 + 8) ---
   while (remaining_tiles > 0) {
     uint32_t buf_tile_count[2] = {0, 0};
     uint32_t buf_batch_base[2] = {0, 0};
 
+    if (l1_buf_busy[0]) {
+      WaitFlag<PIPE_MTE1, PIPE_MTE2>(0);
+      l1_buf_busy[0] = false;
+    }
     buf_tile_count[0] = loadBatch<TILE_ELEMS, GlobalIn, TileL1>(
         a, a_l1_slots[0], 0, total_batches, num_cores, &next_load,
         buf_batch_base);
@@ -132,6 +137,10 @@ AICORE void runBlockRotate(__gm__ half* a, __gm__ half* b, __gm__ half* c,
     }
 
     if (remaining_tiles > buf_tile_count[0] && next_load < total_batches) {
+      if (l1_buf_busy[1]) {
+        WaitFlag<PIPE_MTE1, PIPE_MTE2>(1);
+        l1_buf_busy[1] = false;
+      }
       buf_tile_count[1] = loadBatch<TILE_ELEMS, GlobalIn, TileL1>(
           a, a_l1_slots[1], 1, total_batches, num_cores, &next_load,
           buf_batch_base);
@@ -174,6 +183,10 @@ AICORE void runBlockRotate(__gm__ half* a, __gm__ half* b, __gm__ half* c,
       // L1 -> L0A (producer: MTE1), then notify M pipe that a_l0[curr] is
       // ready.
       TEXTRACT(a_l0[curr], a_l1_slots[src_buf][src_idx]);
+      if (src_idx + 1 == buf_tile_count[src_buf]) {
+        SetFlag<PIPE_MTE1, PIPE_MTE2>(src_buf);
+        l1_buf_busy[src_buf] = true;
+      }
       SetFlag<PIPE_MTE1, PIPE_M>(curr);
 
       // c_l0[curr] is also reused every 2 iterations.
@@ -211,6 +224,8 @@ AICORE void runBlockRotate(__gm__ half* a, __gm__ half* b, __gm__ half* c,
     remaining_tiles -= round_tile_count;
   }
 
+  if (l1_buf_busy[0]) WaitFlag<PIPE_MTE1, PIPE_MTE2>(0);
+  if (l1_buf_busy[1]) WaitFlag<PIPE_MTE1, PIPE_MTE2>(1);
   pipe_barrier(PIPE_ALL);
 }
 
@@ -231,8 +246,8 @@ extern "C" __global__ AICORE void block_rotate_fp16(__gm__ void* a,
                                                     uint32_t m) {
 #if defined(__CHECK_FEATURE_AT_PRECOMPILE) || \
     (__CCE_AICORE__ == 220 && defined(__DAV_C220_CUBE__))
-  detail::runBlockRotate<128, 128, 128>((__gm__ half*)a, (__gm__ half*)b,
-                                        (__gm__ half*)c, m);
+  ::detail::runBlockRotate<128, 128, 128>((__gm__ half*)a, (__gm__ half*)b,
+                                          (__gm__ half*)c, m);
 #endif
 }
 
