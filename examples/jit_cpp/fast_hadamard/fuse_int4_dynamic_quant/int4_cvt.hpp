@@ -150,22 +150,35 @@ __tf__ AICORE void TCvtFp16ToInt4Packed(
   srcPtr += numRepeatPerLine * srcElementsPerRepeat;
 
   if (numRemainPerLine > 0) {
-    unsigned numLoop = validRow / REPEAT_MAX;
-    unsigned remainAfterLoop = validRow % REPEAT_MAX;
+    constexpr unsigned kMaxRepeatStride = 255;
+    constexpr unsigned dstRowRepeatStride = DS / dstNElemPerBlock;
+    constexpr unsigned srcRowRepeatStride = SS / srcNElemPerBlock;
+    constexpr bool strideOverFlag = (dstRowRepeatStride > kMaxRepeatStride) ||
+                                    (srcRowRepeatStride > kMaxRepeatStride);
     SetContinuousMask(numRemainPerLine);
-    if (numLoop > 0) {
-      for (uint32_t j = 0; j < numLoop; j++) {
+    if constexpr (strideOverFlag) {
+      for (uint32_t i = 0; i < validRow; i++) {
         GenCastCallFp16ToInt4<TileDataD, TileDataS>(
-            (__ubuf__ void *)(dstPtr + j * DS * REPEAT_MAX),
-            srcPtr + j * SS * REPEAT_MAX, (uint8_t)REPEAT_MAX, mode, 1, 1,
-            (uint16_t)DS / dstNElemPerBlock, (uint16_t)SS / srcNElemPerBlock);
+            (__ubuf__ void *)(dstPtr + i * DS), srcPtr + i * SS, 1, mode, 1, 1,
+            0, 0);
       }
-    }
-    if (remainAfterLoop > 0) {
-      GenCastCallFp16ToInt4<TileDataD, TileDataS>(
-          (__ubuf__ void *)(dstPtr + numLoop * DS * REPEAT_MAX),
-          srcPtr + numLoop * SS * REPEAT_MAX, (uint8_t)remainAfterLoop, mode, 1,
-          1, (uint16_t)DS / dstNElemPerBlock, (uint16_t)SS / srcNElemPerBlock);
+    } else {
+      unsigned numLoop = validRow / REPEAT_MAX;
+      unsigned remainAfterLoop = validRow % REPEAT_MAX;
+      if (numLoop > 0) {
+        for (uint32_t j = 0; j < numLoop; j++) {
+          GenCastCallFp16ToInt4<TileDataD, TileDataS>(
+              (__ubuf__ void *)(dstPtr + j * DS * REPEAT_MAX),
+              srcPtr + j * SS * REPEAT_MAX, (uint8_t)REPEAT_MAX, mode, 1, 1,
+              (uint16_t)dstRowRepeatStride, (uint16_t)srcRowRepeatStride);
+        }
+      }
+      if (remainAfterLoop > 0) {
+        GenCastCallFp16ToInt4<TileDataD, TileDataS>(
+            (__ubuf__ void *)(dstPtr + numLoop * DS * REPEAT_MAX),
+            srcPtr + numLoop * SS * REPEAT_MAX, (uint8_t)remainAfterLoop, mode,
+            1, 1, (uint16_t)dstRowRepeatStride, (uint16_t)srcRowRepeatStride);
+      }
     }
     set_vector_mask(-1, -1);
   }
@@ -203,6 +216,9 @@ PTO_INTERNAL void TCVT_FP16_TO_INT4_PACKED_IMPL(TileDataD &dst, TileDataS &src,
   unsigned numRepeatPerLine = logicalSrcCol / srcElementsPerRepeat;
   unsigned numRemainPerLine = logicalSrcCol % srcElementsPerRepeat;
   unsigned validRow = dst.GetValidRow();
+  if (validRow == 0 || logicalSrcCol == 0) {
+    return;
+  }
 
   TCvtFp16ToInt4Packed<TileDataD, TileDataS, SS, DS>(
       dst.data(), src.data(), mode, numRepeatPerLine, numRemainPerLine,

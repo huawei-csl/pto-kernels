@@ -22,15 +22,17 @@ constexpr unsigned X_PONG = Y_PING + Y_BUFFER_BYTES + 0x100;
 constexpr unsigned Y_PONG = X_PONG + X_BUFFER_BYTES + 0x100;
 constexpr unsigned EVEN_BASE = Y_PONG + Y_BUFFER_BYTES + 0x100;
 constexpr unsigned ODD_BASE = EVEN_BASE + UB_HALF_BYTES + 0x100;
-constexpr unsigned SCALE_BASE = ODD_BASE + UB_HALF_BYTES + 0x100;
+constexpr unsigned SCALE_PING = ODD_BASE + UB_HALF_BYTES + 0x100;
+constexpr unsigned SCALE_PONG =
+    SCALE_PING + MAX_DYNAMIC_SAMPLES_PER_LOAD * sizeof(float) + 0x100;
 constexpr unsigned REDUCE_TMP_BASE =
-    SCALE_BASE + MAX_DYNAMIC_SAMPLES_PER_LOAD * sizeof(float) + 0x100;
+    SCALE_PONG + MAX_DYNAMIC_SAMPLES_PER_LOAD * sizeof(float) + 0x100;
 constexpr unsigned ROWMAX_BASE = REDUCE_TMP_BASE + X_BUFFER_BYTES + 0x100;
 constexpr unsigned ROWMIN_BASE =
     ROWMAX_BASE + MAX_DYNAMIC_SAMPLES_PER_LOAD * sizeof(half) + 0x100;
 static_assert(ODD_BASE + UB_HALF_BYTES <= UB_USABLE_BYTES,
               "Fused Hadamard+quantize UB layout exceeds usable UB.");
-static_assert(SCALE_BASE + MAX_DYNAMIC_SAMPLES_PER_LOAD * sizeof(float) <=
+static_assert(SCALE_PONG + MAX_DYNAMIC_SAMPLES_PER_LOAD * sizeof(float) <=
                   UB_USABLE_BYTES,
               "Dynamic quant scale UB layout exceeds usable UB.");
 static_assert(REDUCE_TMP_BASE + X_BUFFER_BYTES <= UB_USABLE_BYTES,
@@ -436,6 +438,189 @@ AICORE void runTFastHadamardQuant(__gm__ InputT *x, __gm__ OutputT *y,
   wait_flag(PIPE_MTE3, PIPE_V, EVENT_ID1);
 }
 
+template <typename InputT, uint32_t kN>
+AICORE void runBatchedDynamicScaleInPlace(unsigned current_x_base,
+                                          unsigned current_scale_base,
+                                          uint32_t sample_count,
+                                          float inv_sqrt_hadamard_n,
+                                          float scale_divisor) {
+  constexpr uint32_t kSamplesPerLoad = ELEMENTS_PER_TILE / kN;
+  using BulkTile = Tile<TileType::Vec, InputT, kSamplesPerLoad, kN,
+                        BLayout::RowMajor, DYNAMIC, kN>;
+  using ReduceTmpTile = Tile<TileType::Vec, InputT, kSamplesPerLoad, kN,
+                             BLayout::RowMajor, DYNAMIC, kN>;
+  using ReduceTileColMajor =
+      Tile<TileType::Vec, InputT, MAX_DYNAMIC_SAMPLES_PER_LOAD, 1,
+           BLayout::ColMajor, -1, -1>;
+  using ReduceTileRowMajor =
+      Tile<TileType::Vec, InputT, 1, MAX_DYNAMIC_SAMPLES_PER_LOAD,
+           BLayout::RowMajor, -1, -1>;
+  using ScaleTile = Tile<TileType::Vec, float, 1, MAX_DYNAMIC_SAMPLES_PER_LOAD,
+                         BLayout::RowMajor, -1, -1>;
+
+  BulkTile xBulkTile(sample_count);
+  ReduceTmpTile reduceTmpTile(sample_count);
+  ReduceTileColMajor rowMaxTile(sample_count, 1);
+  ReduceTileColMajor rowMinTile(sample_count, 1);
+  ReduceTileRowMajor rowMaxTileRm(1, sample_count);
+  ReduceTileRowMajor rowMinTileRm(1, sample_count);
+  ScaleTile scaleTile(1, sample_count);
+  ScaleTile scaleFloorTile(1, sample_count);
+  TASSIGN(xBulkTile, current_x_base);
+  TASSIGN(reduceTmpTile, REDUCE_TMP_BASE);
+  TASSIGN(rowMaxTile, ROWMAX_BASE);
+  TASSIGN(rowMinTile, ROWMIN_BASE);
+  TASSIGN(scaleTile, current_scale_base);
+  TASSIGN(scaleFloorTile, REDUCE_TMP_BASE);
+
+  TROWMAX(rowMaxTile, xBulkTile, reduceTmpTile);
+  TROWMIN(rowMinTile, xBulkTile, reduceTmpTile);
+  pipe_barrier(PIPE_V);
+
+  TRESHAPE(rowMaxTileRm, rowMaxTile);
+  TRESHAPE(rowMinTileRm, rowMinTile);
+  pipe_barrier(PIPE_V);
+
+  TMULS(rowMinTileRm, rowMinTileRm, (InputT)-1.0f);
+  pipe_barrier(PIPE_V);
+  TMAX(rowMaxTileRm, rowMaxTileRm, rowMinTileRm);
+  pipe_barrier(PIPE_V);
+
+  TCVT(scaleTile, rowMaxTileRm, RoundMode::CAST_RINT);
+  pipe_barrier(PIPE_V);
+  TMULS(scaleTile, scaleTile, inv_sqrt_hadamard_n / scale_divisor);
+  pipe_barrier(PIPE_V);
+
+  TMULS(rowMinTileRm, rowMaxTileRm, (InputT)0.0f);
+  pipe_barrier(PIPE_V);
+  TADDS(rowMinTileRm, rowMinTileRm, (InputT)1e-6f);
+  pipe_barrier(PIPE_V);
+  TMAX(rowMaxTileRm, rowMaxTileRm, rowMinTileRm);
+  pipe_barrier(PIPE_V);
+
+  TRESHAPE(rowMaxTile, rowMaxTileRm);
+  pipe_barrier(PIPE_V);
+  TROWEXPANDDIV(xBulkTile, xBulkTile, rowMaxTile);
+  pipe_barrier(PIPE_V);
+  TMULS(xBulkTile, xBulkTile, (InputT)scale_divisor);
+  pipe_barrier(PIPE_V);
+
+  TMULS(scaleFloorTile, scaleTile, 0.0f);
+  pipe_barrier(PIPE_V);
+  TADDS(scaleFloorTile, scaleFloorTile, 1e-6f);
+  pipe_barrier(PIPE_V);
+  TMAX(scaleTile, scaleTile, scaleFloorTile);
+  pipe_barrier(PIPE_V);
+}
+
+template <typename InputT>
+AICORE bool tryRunBatchedDynamicScale(unsigned current_x_base,
+                                      unsigned current_scale_base,
+                                      uint32_t sample_count, uint32_t full_n,
+                                      float inv_sqrt_hadamard_n,
+                                      float scale_divisor) {
+  switch (full_n) {
+#define FAST_HADAMARD_DYNAMIC_SCALE_CASE(N, LOG2)                              \
+  case N:                                                                      \
+    runBatchedDynamicScaleInPlace<InputT, N>(current_x_base,                   \
+                                             current_scale_base, sample_count, \
+                                             inv_sqrt_hadamard_n,              \
+                                             scale_divisor);                   \
+    return true;
+    FAST_HADAMARD_BATCHED_CASES(FAST_HADAMARD_DYNAMIC_SCALE_CASE)
+#undef FAST_HADAMARD_DYNAMIC_SCALE_CASE
+    default:
+      return false;
+  }
+}
+
+template <typename InputT>
+AICORE void runPerRowDynamicScaleInPlace(unsigned current_x_base,
+                                         unsigned current_scale_base,
+                                         uint32_t sample_count, uint32_t full_n,
+                                         float inv_sqrt_hadamard_n,
+                                         float scale_divisor) {
+  using SingleRowTile = Tile<TileType::Vec, InputT, 1, ELEMENTS_PER_TILE,
+                             BLayout::RowMajor, -1, -1>;
+  using ReduceTileColMajor =
+      Tile<TileType::Vec, InputT, MAX_DYNAMIC_SAMPLES_PER_LOAD, 1,
+           BLayout::ColMajor, -1, -1>;
+  using ReduceTileRowMajor =
+      Tile<TileType::Vec, InputT, 1, MAX_DYNAMIC_SAMPLES_PER_LOAD,
+           BLayout::RowMajor, -1, -1>;
+  using ScaleTile = Tile<TileType::Vec, float, 1, MAX_DYNAMIC_SAMPLES_PER_LOAD,
+                         BLayout::RowMajor, -1, -1>;
+
+  ReduceTileRowMajor rowMaxTileRm(1, sample_count);
+  TASSIGN(rowMaxTileRm, EVEN_BASE);
+
+  // Per-row 1D reduction/scaling avoids any compile-time RowStride mismatch
+  // when full_n is not in FAST_HADAMARD_BATCHED_CASES.
+  SingleRowTile tmpRow(1, full_n);
+  ReduceTileColMajor rMax(1, 1);
+  ReduceTileColMajor rMin(1, 1);
+  ReduceTileRowMajor rMaxRm(1, 1);
+  ReduceTileRowMajor rMinRm(1, 1);
+  TASSIGN(tmpRow, REDUCE_TMP_BASE);
+  TASSIGN(rMax, ROWMAX_BASE);
+  TASSIGN(rMin, ROWMIN_BASE);
+
+  for (uint32_t s = 0; s < sample_count; ++s) {
+    const unsigned row_x_base = current_x_base + s * full_n * sizeof(InputT);
+    SingleRowTile xRow(1, full_n);
+    TASSIGN(xRow, row_x_base);
+
+    TROWMAX(rMax, xRow, tmpRow);
+    TROWMIN(rMin, xRow, tmpRow);
+    pipe_barrier(PIPE_V);
+
+    TRESHAPE(rMaxRm, rMax);
+    TRESHAPE(rMinRm, rMin);
+    pipe_barrier(PIPE_V);
+
+    TMULS(rMinRm, rMinRm, (InputT)-1.0f);
+    pipe_barrier(PIPE_V);
+    TMAX(rMaxRm, rMaxRm, rMinRm);
+    pipe_barrier(PIPE_V);
+
+    set_flag(PIPE_V, PIPE_S, EVENT_ID0);
+    wait_flag(PIPE_V, PIPE_S, EVENT_ID0);
+    rowMaxTileRm.SetValue(s, rMaxRm.GetValue(0));
+    set_flag(PIPE_S, PIPE_V, EVENT_ID0);
+    wait_flag(PIPE_S, PIPE_V, EVENT_ID0);
+
+    TMULS(rMinRm, rMaxRm, (InputT)0.0f);
+    pipe_barrier(PIPE_V);
+    TADDS(rMinRm, rMinRm, (InputT)1e-6f);
+    pipe_barrier(PIPE_V);
+    TMAX(rMaxRm, rMaxRm, rMinRm);
+    pipe_barrier(PIPE_V);
+
+    TRESHAPE(rMax, rMaxRm);
+    pipe_barrier(PIPE_V);
+    TROWEXPANDDIV(xRow, xRow, rMax);
+    pipe_barrier(PIPE_V);
+    TMULS(xRow, xRow, (InputT)scale_divisor);
+    pipe_barrier(PIPE_V);
+  }
+
+  ScaleTile scaleTile(1, sample_count);
+  ScaleTile scaleFloorTile(1, sample_count);
+  TASSIGN(scaleTile, current_scale_base);
+  TASSIGN(scaleFloorTile, REDUCE_TMP_BASE);
+
+  TCVT(scaleTile, rowMaxTileRm, RoundMode::CAST_RINT);
+  pipe_barrier(PIPE_V);
+  TMULS(scaleTile, scaleTile, inv_sqrt_hadamard_n / scale_divisor);
+  pipe_barrier(PIPE_V);
+  TMULS(scaleFloorTile, scaleTile, 0.0f);
+  pipe_barrier(PIPE_V);
+  TADDS(scaleFloorTile, scaleFloorTile, 1e-6f);
+  pipe_barrier(PIPE_V);
+  TMAX(scaleTile, scaleTile, scaleFloorTile);
+  pipe_barrier(PIPE_V);
+}
+
 template <typename InputT, typename OutputT>
 AICORE void runTFastHadamardDynamicQuant(__gm__ InputT *x, __gm__ OutputT *y,
                                          __gm__ float *row_scales,
@@ -479,8 +664,9 @@ AICORE void runTFastHadamardDynamicQuant(__gm__ InputT *x, __gm__ OutputT *y,
                          BLayout::RowMajor, -1, -1>;
 
   const uint32_t samples_per_load =
-      (full_n < ELEMENTS_PER_TILE) ? (ELEMENTS_PER_TILE / full_n) : 1;
-  const uint32_t packed_n = full_n >> 1;
+      (full_n < ELEMENTS_PER_TILE && (full_n % 16U) == 0)
+          ? min(ELEMENTS_PER_TILE / full_n, MAX_DYNAMIC_SAMPLES_PER_LOAD)
+          : 1;
   const float scale_divisor = 7.0f;
 
   set_flag(PIPE_V, PIPE_MTE2, EVENT_ID0);
@@ -503,6 +689,7 @@ AICORE void runTFastHadamardDynamicQuant(__gm__ InputT *x, __gm__ OutputT *y,
     const event_t current_ev = ping ? (event_t)EVENT_ID0 : (event_t)EVENT_ID1;
     const unsigned current_x_base = ping ? X_PING : X_PONG;
     const unsigned current_y_base = ping ? Y_PING : Y_PONG;
+    const unsigned current_scale_base = ping ? SCALE_PING : SCALE_PONG;
 
     wait_flag(PIPE_MTE2, PIPE_V, current_ev);
 
@@ -516,39 +703,16 @@ AICORE void runTFastHadamardDynamicQuant(__gm__ InputT *x, __gm__ OutputT *y,
       issueTLoad(x, next_tile, next_x_base, next_ev);
     }
 
+    FullTile xBulkTile1D(1, current_tile.elements);
     QuantTile yBulkTile(1, current_tile.elements >> 1);
+    TASSIGN(xBulkTile1D, current_x_base);
     TASSIGN(yBulkTile, current_y_base);
     OutGlobal yGlobal(y + (current_tile.gm_offset >> 1));
     TASSIGN(yGlobal, (y + (current_tile.gm_offset >> 1)));
 
     const uint32_t row_index_base = current_tile.gm_offset / full_n;
-    using BulkTile = Tile<TileType::Vec, InputT, MAX_DYNAMIC_SAMPLES_PER_LOAD,
-                          ELEMENTS_PER_TILE, BLayout::RowMajor, -1, -1>;
-    using BulkQuantTile =
-        Tile<TileType::Vec, OutputT, MAX_DYNAMIC_SAMPLES_PER_LOAD,
-             ELEMENTS_PER_TILE / 2, BLayout::RowMajor, -1, -1>;
-    using ReduceTmpTile =
-        Tile<TileType::Vec, InputT, MAX_DYNAMIC_SAMPLES_PER_LOAD,
-             ELEMENTS_PER_TILE, BLayout::RowMajor, -1, -1>;
-    // The server PTO toolkit expects compact DN/ColMajor row vectors for
-    // TROWEXPAND*, while generic elementwise ops like TMAX still want
-    // row-major tiles. Keep both views and reshape between them.
-    using ReduceTileColMajor =
-        Tile<TileType::Vec, InputT, MAX_DYNAMIC_SAMPLES_PER_LOAD, 1,
-             BLayout::ColMajor, -1, -1>;
-    using ReduceTileRowMajor =
-        Tile<TileType::Vec, InputT, 1, MAX_DYNAMIC_SAMPLES_PER_LOAD,
-             BLayout::RowMajor, -1, -1>;
-
-    BulkTile xBulkTile(current_tile.sample_count, full_n);
-    BulkQuantTile yBulkTile2D(current_tile.sample_count, packed_n);
-    TASSIGN(xBulkTile, current_x_base);
-    TASSIGN(yBulkTile2D, current_y_base);
-
     ScaleTile scaleTile(1, current_tile.sample_count);
-    ScaleTile scaleFloorTile(1, current_tile.sample_count);
-    TASSIGN(scaleTile, SCALE_BASE);
-    TASSIGN(scaleFloorTile, REDUCE_TMP_BASE);
+    TASSIGN(scaleTile, current_scale_base);
     ScaleGlobal scaleGlobal(row_scales + row_index_base);
     TASSIGN(scaleGlobal, (row_scales + row_index_base));
     wait_flag(PIPE_MTE3, PIPE_V, current_ev);
@@ -556,58 +720,16 @@ AICORE void runTFastHadamardDynamicQuant(__gm__ InputT *x, __gm__ OutputT *y,
                                             current_tile.sample_count, full_n,
                                             hadamard_n, log2_hadamard_n);
     pipe_barrier(PIPE_V);
-    ReduceTmpTile reduceTmpTile(current_tile.sample_count, full_n);
-    ReduceTileColMajor rowMaxTile(current_tile.sample_count, 1);
-    ReduceTileColMajor rowMinTile(current_tile.sample_count, 1);
-    ReduceTileRowMajor rowMaxTileRm(1, current_tile.sample_count);
-    ReduceTileRowMajor rowMinTileRm(1, current_tile.sample_count);
-    TASSIGN(reduceTmpTile, REDUCE_TMP_BASE);
-    TASSIGN(rowMaxTile, ROWMAX_BASE);
-    TASSIGN(rowMinTile, ROWMIN_BASE);
-    // EVEN/ODD scratch are free after the Hadamard pass completes.
-    TASSIGN(rowMaxTileRm, EVEN_BASE);
-    TASSIGN(rowMinTileRm, ODD_BASE);
+    if (!tryRunBatchedDynamicScale<InputT>(current_x_base, current_scale_base,
+                                           current_tile.sample_count, full_n,
+                                           inv_sqrt_hadamard_n,
+                                           scale_divisor)) {
+      runPerRowDynamicScaleInPlace<InputT>(current_x_base, current_scale_base,
+                                           current_tile.sample_count, full_n,
+                                           inv_sqrt_hadamard_n, scale_divisor);
+    }
 
-    TROWMAX(rowMaxTile, xBulkTile, reduceTmpTile);
-    TROWMIN(rowMinTile, xBulkTile, reduceTmpTile);
-    pipe_barrier(PIPE_V);
-
-    TRESHAPE(rowMaxTileRm, rowMaxTile);
-    TRESHAPE(rowMinTileRm, rowMinTile);
-    pipe_barrier(PIPE_V);
-
-    TMULS(rowMinTileRm, rowMinTileRm, (InputT)-1.0f);
-    pipe_barrier(PIPE_V);
-    TMAX(rowMaxTileRm, rowMaxTileRm, rowMinTileRm);
-    pipe_barrier(PIPE_V);
-
-    TCVT(scaleTile, rowMaxTileRm, RoundMode::CAST_RINT);
-    pipe_barrier(PIPE_V);
-    TMULS(scaleTile, scaleTile, inv_sqrt_hadamard_n / scale_divisor);
-    pipe_barrier(PIPE_V);
-
-    TMULS(rowMinTileRm, rowMaxTileRm, (InputT)0.0f);
-    pipe_barrier(PIPE_V);
-    TADDS(rowMinTileRm, rowMinTileRm, (InputT)1e-6f);
-    pipe_barrier(PIPE_V);
-    TMAX(rowMaxTileRm, rowMaxTileRm, rowMinTileRm);
-    pipe_barrier(PIPE_V);
-
-    TRESHAPE(rowMaxTile, rowMaxTileRm);
-    pipe_barrier(PIPE_V);
-    TROWEXPANDDIV(xBulkTile, xBulkTile, rowMaxTile);
-    pipe_barrier(PIPE_V);
-    TMULS(xBulkTile, xBulkTile, (InputT)scale_divisor);
-    pipe_barrier(PIPE_V);
-
-    TMULS(scaleFloorTile, scaleTile, 0.0f);
-    pipe_barrier(PIPE_V);
-    TADDS(scaleFloorTile, scaleFloorTile, 1e-6f);
-    pipe_barrier(PIPE_V);
-    TMAX(scaleTile, scaleTile, scaleFloorTile);
-    pipe_barrier(PIPE_V);
-
-    fast_hadamard_int4::TCVT_FP16_TO_INT4_PACKED(yBulkTile2D, xBulkTile,
+    fast_hadamard_int4::TCVT_FP16_TO_INT4_PACKED(yBulkTile, xBulkTile1D,
                                                  RoundMode::CAST_RINT);
     pipe_barrier(PIPE_V);
 
