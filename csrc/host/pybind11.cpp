@@ -28,6 +28,7 @@ for the full License text.
 #include "torch_kda_gate_cumsum.h"
 #include "torch_kda_kkt.h"
 #include "torch_kda_wy.h"
+#include "torch_mxfp4_routed.h"
 #include "torch_scan_ul1.h"
 #include "torch_simple_matmul.h"
 #include "torch_swiglu.h"
@@ -143,4 +144,7 @@ PYBIND11_MODULE(pto_kernels_ops, m) {
   m.def("pto_kda_kkt", &pto_isa_ops::run_kda_kkt, py::arg("K"), py::arg("G_cs"),
         py::arg("Beta"), py::arg("batch_size"), py::arg("seq_len"),
         py::arg("cu_seqlens") = at::zeros({1}));
+  m.def("pto_mxfp4_routed_moe", &pto_isa_ops::run_mxfp4_routed_moe,
+        py::arg("a_fp8"), py::arg("a_scales"), py::arg("expert_slots"),
+        py::arg("route_weights"), py::arg("route_cols"));
 }

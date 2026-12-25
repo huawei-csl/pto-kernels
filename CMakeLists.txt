@@ -204,7 +204,8 @@ set(PTO_KERNEL_SOURCES
     csrc/kernel/kernel_kda_gate_cumsum.cpp
     csrc/kernel/kernel_kda_wy.cpp
     csrc/kernel/kernel_kda_kkt.cpp
-    csrc/kernel/kernel_flash_attention.cpp)
+    csrc/kernel/kernel_flash_attention.cpp
+    csrc/kernel/kernel_mxfp4_routed.cpp)
 
 ascendc_library(no_workspace_kernel SHARED ${PTO_KERNEL_SOURCES})
 ascendc_include_directories(no_workspace_kernel PRIVATE
